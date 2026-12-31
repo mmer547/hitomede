@@ -131,5 +131,5 @@ Level 2 (標準) を目標にしています。
 | ジョブ管理、MCP、REST API、解析の実行 | 除外。結果を見るためのツールのため |
 
 `hitomede/schemas` の共通スキーマ8点は `LICENSE.schemas.txt` のMITライセンスです。
-`parameters.schema.json` と `inspect.schema.json` は Hitomede 独自のもので、このライセンスの対象ではありません。
+`parameters.schema.json` と `inspect.schema.json` は Hitomede 独自のもので、リポジトリ全体の `LICENSE` (MIT) に従います。
 共通スキーマの取得元: authoring-guidelines の 3355c4c7f56427b59808375c16303b0704ebe767

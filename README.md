@@ -66,3 +66,7 @@ uv pip install --system-certs --python .venv\Scripts\python.exe -r requirements.
 `hitomede/data.py` 読み込み / `hitomede/foam.py` OpenFOAMのケースの読み込み / `hitomede/scene.py` 3D表示 / `hitomede/window.py` 画面 / `hitomede/theme.py` 画面の色
 
 `hitomede/defaults.py` 初期設定と単位 / `hitomede/colors.py` 色の定義 / `hitomede/api.py` 要求の検査と実行 / `hitomede/cli.py` コマンドライン / `hitomede/render.py` 画面なしの画像 / `hitomede/metrics.py` 評価値 / `hitomede/handover.py` 画面とCLIの受け渡し
+
+## ライセンス
+
+[MIT](LICENSE)。使用しているライブラリ (PySide6、VTK、NumPy、jsonschema など) は、それぞれのライセンスに従います。
