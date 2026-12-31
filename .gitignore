@@ -3,3 +3,33 @@ __pycache__/
 build/
 dist/
 hitomede/_build.txt
+
+# ローカル設定・認証情報
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+.vscode/
+.idea/
+.pytest_cache/
+.coverage
+*.log
+*.tmp
+
+# 手元の解析ケース、実行記録、画像
+/cases/
+/results/
+/runs/
+/screenshots/
+*.foam
+*.vtk
+*.vtm
+*.vtu
+*.pvtu
+*.vtp
+*.stl
+*.step
+*.stp
+resolved_input.json
