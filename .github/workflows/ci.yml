@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install Qt and OpenGL runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libegl1 libgl1 libopengl0 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-render-util0 fonts-noto-cjk
+      - run: python -m pip install -r requirements.txt rfc3339-validator
+      - name: Run tests with a virtual display
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          QT_QPA_PLATFORM: xcb
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" python -X faulthandler -m unittest discover -s tests -v
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m venv .venv
+      - run: .\.venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller rfc3339-validator
+      - run: .\build.ps1
+      - name: Check executables, notices and CLI output
+        working-directory: dist/Hitomede
+        run: |
+          foreach ($file in 'Hitomede.exe','hitomede-cli.exe','LICENSE','THIRD_PARTY_NOTICES.txt','licenses/Python/LICENSE.txt') {
+            if (!(Test-Path $file -PathType Leaf) -or (Get-Item $file).Length -eq 0) {
+              throw "Missing or empty file: $file"
+            }
+          }
+          Get-Content THIRD_PARTY_NOTICES.txt
+          $json = .\hitomede-cli.exe capabilities
+          if ($LASTEXITCODE -ne 0) { throw 'capabilities failed' }
+          if (($json | ConvertFrom-Json).operations -notcontains 'run') { throw 'Missing run operation' }
+          $schema = .\hitomede-cli.exe schema parameters
+          if ($LASTEXITCODE -ne 0) { throw 'schema failed' }
+          if (-not ($schema | ConvertFrom-Json).properties.case) { throw 'Missing case property' }
