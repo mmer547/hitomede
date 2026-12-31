@@ -54,6 +54,11 @@ OpenFOAMの結果をひと目で見るための、設計者向けのシンプル
 
 `hitomede-cli` で、画面を出さずに画像と評価値 (面平均、流量、最大値など) を作れます。使い方は [docs/AI_READY.md](docs/AI_READY.md) を見てください。
 
+### 結果を共有する前に
+
+`inspect` の出力や `resolved_input.json` にはケースの絶対パスが含まれます。
+Issue や外部の AI に渡すときは、[共有用コピーの作り方](docs/AI_READY.md#結果の共有)を確認してください。
+
 ## 開発
 
 ```powershell
@@ -70,3 +75,5 @@ uv pip install --system-certs --python .venv\Scripts\python.exe -r requirements.
 ## ライセンス
 
 [MIT](LICENSE)。使用しているライブラリ (PySide6、VTK、NumPy、jsonschema など) は、それぞれのライセンスに従います。
+
+EXE を配布する場合は、[配布前の確認手順](docs/DISTRIBUTION.md)に沿って同梱物を確認してください。
