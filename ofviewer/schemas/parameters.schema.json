@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ofviewer/1.0/parameters.schema.json",
+  "title": "parameters",
+  "description": "OF Viewer の run / validate の入力。images と metrics の少なくとも一方が必要。",
+  "type": "object",
+  "required": ["case"],
+  "additionalProperties": false,
+  "anyOf": [{"required": ["images"]}, {"required": ["metrics"]}],
+  "properties": {
+    "case": {
+      "type": "string",
+      "minLength": 1,
+      "description": "OpenFOAMのケースフォルダ、または .foam / .vtu / .vtm / .vtk / .series。相対パスは要求ファイルの場所を基準とする。"
+    },
+    "time": {
+      "anyOf": [{"const": "latest"}, {"type": "number", "minimum": 0}],
+      "default": "latest",
+      "description": "結果の時刻。\"latest\" か、inspect の times にある数値。近い時刻への読み替えはしない。"
+    },
+    "units": {
+      "type": "object",
+      "additionalProperties": {"type": "string", "minLength": 1},
+      "default": {},
+      "description": "ファイルに単位の記録がない量の単位 (例 {\"p\": \"Pa\"})。値は換算しない。無次元は \"1\"。記録と食い違う指定は拒否する。"
+    },
+    "images": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {"$ref": "#/$defs/image"},
+      "description": "作成する画像。<name>.png に保存する。"
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {"$ref": "#/$defs/metric"},
+      "description": "計算する評価値。平均前のセル値と境界面の値を使う。"
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$",
+      "maxLength": 64,
+      "description": "英数字で始まり、英数字・下線・ハイフンだけの名前。大文字と小文字の違いだけの重複は不可。"
+    },
+    "component": {
+      "enum": ["magnitude", "x", "y", "z"],
+      "default": "magnitude",
+      "description": "ベクトル量の成分。スカラー量では指定しない。"
+    },
+    "length": {
+      "type": "object",
+      "required": ["value", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "number"},
+        "unit": {
+          "enum": ["m", "file"],
+          "description": "file は、ファイルに記録された座標の数値そのもの。m は、OpenFOAMの結果だと分かる場合だけ使える。"
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": ["axis", "position"],
+      "additionalProperties": false,
+      "properties": {
+        "axis": {"enum": ["x", "y", "z"], "description": "断面に垂直な軸。"},
+        "position": {"$ref": "#/$defs/length"}
+      },
+      "description": "座標軸に垂直な断面。位置が計算領域の外なら拒否する。"
+    },
+    "region": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "patch": {"type": "string", "minLength": 1, "description": "境界面の名前 (inspect の patches)。"},
+        "section": {"$ref": "#/$defs/section"},
+        "volume": {"const": true, "description": "計算領域の全体。"}
+      },
+      "description": "patch / section / volume のどれか1つ。"
+    },
+    "metric": {
+      "type": "object",
+      "required": ["name", "statistic", "field", "region"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "statistic": {
+          "enum": ["minimum", "maximum", "average", "flow_rate"],
+          "description": "average は面積 (volume では体積) の重み付き平均。flow_rate は流速の法線成分の面積分で、patch では外向き、section では軸の正の向きを正とする。"
+        },
+        "field": {"type": "string", "minLength": 1},
+        "component": {"$ref": "#/$defs/component"},
+        "region": {"$ref": "#/$defs/region"},
+        "minus": {
+          "$ref": "#/$defs/region",
+          "description": "指定すると、region の値から、この領域の値を引いた差を返す (例 入口−出口の圧力差)。"
+        }
+      }
+    },
+    "vector3": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+    "image": {
+      "type": "object",
+      "required": ["name", "field", "show"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "field": {"type": "string", "minLength": 1, "description": "色で表す量。"},
+        "component": {"$ref": "#/$defs/component"},
+        "show": {
+          "type": "array",
+          "items": {"enum": ["slice", "cut", "streams", "vectors", "lic"]},
+          "uniqueItems": true,
+          "description": "表示の種類。空なら形状の表面だけを描く。streams / vectors / lic には流速が必要。"
+        },
+        "section": {
+          "$ref": "#/$defs/section",
+          "description": "すべての表示が共有する断面。省略すると、画面で開いたときと同じ位置。"
+        },
+        "keep_side": {
+          "enum": ["positive", "negative"],
+          "default": "positive",
+          "description": "cut で残す側 (断面の軸の正の側か負の側)。"
+        },
+        "color_range": {
+          "anyOf": [
+            {"const": "auto"},
+            {
+              "type": "object",
+              "required": ["min", "max", "unit"],
+              "additionalProperties": false,
+              "properties": {
+                "min": {"type": "number"},
+                "max": {"type": "number"},
+                "unit": {"type": "string", "minLength": 1, "description": "量の単位。単位が不明な量では \"file\"。"}
+              }
+            }
+          ],
+          "default": "auto",
+          "description": "色の範囲。auto は結果全体の最小～最大。複数の結果を見比べるときは数値で固定する。"
+        },
+        "palette": {
+          "enum": ["auto", "viridis", "rainbow", "turbo", "diverging", "cividis", "gray"],
+          "default": "auto"
+        },
+        "streams": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "seed": {
+              "anyOf": [
+                {"const": "section"},
+                {
+                  "type": "object",
+                  "required": ["patch"],
+                  "additionalProperties": false,
+                  "properties": {"patch": {"type": "string", "minLength": 1}}
+                },
+                {
+                  "type": "object",
+                  "required": ["point", "unit"],
+                  "additionalProperties": false,
+                  "properties": {"point": {"$ref": "#/$defs/vector3"}, "unit": {"enum": ["m", "file"]}}
+                }
+              ],
+              "default": "section",
+              "description": "流線の出発点。\"section\"、{\"patch\": 名前}、{\"point\": [x, y, z], \"unit\": \"m\"} のどれか。"
+            },
+            "count": {"type": "integer", "minimum": 10, "maximum": 400, "default": 80},
+            "spread": {"type": "number", "minimum": 0.02, "maximum": 1, "description": "出発点を散らす範囲の割合。"}
+          }
+        },
+        "vectors": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "density": {"type": "integer", "minimum": 10, "maximum": 80, "default": 30},
+            "scale": {"type": "number", "minimum": 0.3, "maximum": 4, "default": 1},
+            "uniform": {"type": "boolean", "default": false, "description": "矢印の長さをそろえる。"}
+          },
+          "description": "矢印の位置は、視点と画像の大きさによって変わる。"
+        },
+        "lic_on": {"enum": ["section", "surface"], "default": "section"},
+        "parts": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true,
+          "description": "表示する形状の名前。省略すると、画面で開いたときと同じ (cut では外枠も含む)。"
+        },
+        "surface_colored": {"type": "boolean", "default": true},
+        "surface_opacity": {
+          "type": "number",
+          "minimum": 0.05,
+          "maximum": 1,
+          "description": "形状の濃さ。省略すると1。ただし、形状が領域全体を囲んで中を隠す場合は0.25 (cut を除く)。"
+        },
+        "outline": {"type": "boolean", "default": true, "description": "計算領域の枠線。"},
+        "view": {
+          "anyOf": [
+            {"enum": ["iso", "+x", "-x", "+y", "-y", "+z", "-z"]},
+            {
+              "type": "object",
+              "required": ["position", "focal_point", "view_up", "parallel_scale"],
+              "additionalProperties": false,
+              "properties": {
+                "position": {"$ref": "#/$defs/vector3"},
+                "focal_point": {"$ref": "#/$defs/vector3"},
+                "view_up": {"$ref": "#/$defs/vector3"},
+                "parallel_scale": {"type": "number", "exclusiveMinimum": 0}
+              }
+            }
+          ],
+          "description": "視点。\"+x\" は+Xの側から見る。数値で指定する場合の座標は、ファイルの座標のまま。省略時は iso (2次元計算では断面の正面)。"
+        },
+        "perspective": {"type": "boolean", "default": false},
+        "size": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 200, "maximum": 4096},
+          "minItems": 2,
+          "maxItems": 2,
+          "default": [1600, 1000],
+          "description": "画像の幅と高さ (画素)。"
+        }
+      }
+    }
+  }
+}

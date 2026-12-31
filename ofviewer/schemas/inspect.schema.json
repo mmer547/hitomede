@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ofviewer/1.0/inspect.schema.json",
+  "title": "inspect",
+  "description": "ofviewer-cli inspect の結果。OF Viewer 独自の形式で、bounds 以下は --load を付けたときだけ含む。",
+  "type": "object",
+  "required": ["schema_version", "kind", "tool", "tool_version", "case", "name", "format", "decomposed", "times", "time",
+               "length_unit", "fields", "patches", "size_mb"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "kind": {"const": "inspect"},
+    "tool": {"const": "ofviewer"},
+    "tool_version": {"type": "string"},
+    "case": {"type": "string"},
+    "name": {"type": "string"},
+    "format": {"enum": ["openfoam", "vtk"]},
+    "decomposed": {"type": "boolean", "description": "processor* に分割されたまま読んでいるか。"},
+    "times": {"type": "array", "items": {"type": "number"}, "minItems": 1},
+    "time": {"type": "number", "description": "fields と patches を調べた時刻。"},
+    "length_unit": {"type": ["string", "null"], "description": "座標の単位。null は記録なし。"},
+    "fields": {
+      "type": ["array", "null"],
+      "description": "量の一覧。null は、--load を付けないと分からない形式。",
+      "items": {
+        "type": "object",
+        "required": ["name", "label", "components", "unit"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string"},
+          "label": {"type": ["string", "null"]},
+          "components": {"enum": [1, 3, null], "description": "1はスカラー、3はベクトル、nullは未確認。"},
+          "unit": {"type": ["string", "null"], "description": "無次元は \"1\"。nullは記録なし。"}
+        }
+      }
+    },
+    "patches": {
+      "type": ["array", "null"],
+      "description": "評価値に使える境界面。null は名前の記録なし。",
+      "items": {
+        "type": "object",
+        "required": ["name", "type"],
+        "additionalProperties": false,
+        "properties": {"name": {"type": "string"}, "type": {"type": ["string", "null"]}}
+      }
+    },
+    "size_mb": {"type": "number", "minimum": 0},
+    "bounds": {
+      "type": "object",
+      "required": ["x", "y", "z"],
+      "additionalProperties": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+    },
+    "cells": {"type": "integer", "minimum": 1},
+    "parts": {
+      "type": "array",
+      "description": "画像の parts に使える形状。outer は計算領域の外枠。",
+      "items": {
+        "type": "object",
+        "required": ["name", "outer"],
+        "additionalProperties": false,
+        "properties": {"name": {"type": "string"}, "outer": {"type": "boolean"}}
+      }
+    },
+    "display_ranges": {
+      "type": "object",
+      "description": "表示用の節点値の最小・最大 (ベクトルは大きさ)。評価値には metrics を使う。",
+      "additionalProperties": {"type": "array", "items": {"type": ["number", "null"]}, "minItems": 2, "maxItems": 2}
+    }
+  }
+}

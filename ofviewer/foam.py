@@ -23,12 +23,16 @@ KNOWN_UNITS = {(1, -1, -2): "Pa", (1, -1, -1): "Pa·s", (1, 0, -3): "W/m²", (1,
 
 
 class LoadError(Exception):
-    """画面にそのまま表示できる読み込みエラー。"""
+    """画面にそのまま表示できる読み込みエラー。code は文章が変わっても変えない識別子。"""
+
+    def __init__(self, message, code="case.unreadable"):
+        super().__init__(message)
+        self.code = code
 
 
 class LoadCancelled(LoadError):
     def __init__(self):
-        super().__init__("読み込みを中止しました。")
+        super().__init__("読み込みを中止しました。", "cancelled")
 
 
 def find_case(path: Path) -> Path | None:
@@ -93,24 +97,27 @@ class FoamCase:
         self.folders = processors if split else [root]
         self.times = shared if split else own
         if not self.times:
-            raise LoadError(self._why_empty())
+            raise LoadError(*self._why_empty())
 
         last = self.folders[0] / self.times[max(self.times)]
         self.units: dict[str, str] = {}
         self.fields = []
+        self.components: dict[str, int] = {}
         for name in sorted(_field_names(last)):
             head = _text(_file(last, name), 4000)
             kind = re.search(r"\bclass\s+(\w+)\s*;", head)
             if not kind or kind[1] not in ("volScalarField", "volVectorField"):
                 continue
             self.fields.append(name)
+            self.components[name] = 3 if kind[1] == "volVectorField" else 1
             if m := re.search(r"\bdimensions\s*\[([-+\d.eE\s]*)\]", head):
                 self.units[name] = unit_of(m[1].split())
         if 0.0 in self.times and len(self.times) > 1:
             # 時刻0は初期条件。結果の量がそろっているときだけ残す
             if not set(self.fields) <= _field_names(self.folders[0] / self.times[0.0]):
                 del self.times[0.0]
-        self.virtual = self._virtual_patches()
+        self.patches = self._patches()  # 面の名前と種類
+        self.virtual = {name for name, kind in self.patches.items() if VIRTUAL.search(kind)}
         self._readers = None
         self._merged, self._border = {}, None
 
@@ -121,22 +128,41 @@ class FoamCase:
         return {float(d.name): d.name for d in folder.iterdir()
                 if NUMBER.match(d.name) and d.is_dir() and any(p.is_file() for p in d.iterdir())}
 
-    def _why_empty(self) -> str:
+    def _why_empty(self) -> tuple[str, str]:
         if any(re.match(r"processors\d+", d.name) for d in self.root.iterdir()):
             return ("並列計算の結果が1つにまとめた形式 (collated) で保存されているため、直接は読めません。\n"
-                    f"reconstructPar を実行してから開いてください。\n{self.root}")
+                    f"reconstructPar を実行してから開いてください。\n{self.root}", "case.collated")
         if any(self.root.glob("constant/*/polyMesh")):
             return ("複数領域 (流体と固体など) のケースは、直接は読めません。\n"
-                    f"foamToVTK で領域ごとに変換してから開いてください。\n{self.root}")
+                    f"foamToVTK で領域ごとに変換してから開いてください。\n{self.root}", "case.multi_region")
         if not (self.root / "constant" / "polyMesh").is_dir():
-            return f"メッシュ (constant/polyMesh) がありません。\n{self.root}"
-        return f"計算結果 (時刻のフォルダ) がありません。\n{self.root}"
+            return f"メッシュ (constant/polyMesh) がありません。\n{self.root}", "case.no_mesh"
+        return f"計算結果 (時刻のフォルダ) がありません。\n{self.root}", "case.no_results"
 
-    def _virtual_patches(self) -> set[str]:
-        path = _file(self.folders[0] / "constant" / "polyMesh", "boundary")
-        text = re.sub(r"//[^\n]*|/\*.*?\*/", "", _text(path, 10_000_000), flags=re.S) if path else ""
-        return {name for name, kind in re.findall(r"([^\s{}()]+)\s*\{[^{}]*?\btype\s+(\w+)\s*;", text)
-                if VIRTUAL.search(kind)}
+    def _patches(self) -> dict[str, str]:
+        found = {}
+        for folder in self.folders:
+            path = _file(folder / "constant" / "polyMesh", "boundary")
+            text = re.sub(r"//[^\n]*|/\*.*?\*/", "", _text(path, 10_000_000), flags=re.S) if path else ""
+            for name, kind in re.findall(r"([^\s{}()]+)\s*\{[^{}]*?\btype\s+(\w+)\s*;", text):
+                if not kind.startswith("processor"):
+                    found.setdefault(name, kind)
+        return found
+
+    def fields_at(self, time: float) -> list[str]:
+        """その時刻に、全領域でそろっている量。"""
+        names = set.intersection(*(_field_names(d / self.times[time]) for d in self.folders))
+        return [f for f in self.fields if f in names]
+
+    def files(self, time: float, fields) -> list[Path]:
+        """その時刻の読み込みに使うファイル (メッシュと量)。"""
+        found = []
+        for d in self.folders:
+            meshes = [d / "constant" / "polyMesh"]
+            meshes += [d / name / "polyMesh" for t, name in sorted(self.times.items()) if t <= time]
+            found += [_file(m, name) for m in meshes for name in ("points", "faces", "owner", "neighbour", "boundary")]
+            found += [_file(d / self.times[time], name) for name in fields]
+        return [f for f in found if f]
 
     def megabytes(self, time: float) -> float:
         files = [p for d in self.folders for sub in (d / "constant" / "polyMesh", d / self.times[time])
@@ -183,15 +209,7 @@ class FoamCase:
             reader.SetCreateCellToPoint(len(self.folders) == 1)  # 分割されている場合は、つないでから節点へ
             reader.UpdateInformation()
         tag = reader.AddObserver(vtkCommand.ErrorEvent, lambda *_: errors.append(1))
-        for i in range(reader.GetNumberOfPatchArrays()):
-            name = reader.GetPatchArrayName(i)
-            reader.SetPatchArrayStatus(name, int(name == "internalMesh" or (
-                name.startswith("patch/") and not name.startswith("patch/procBoundary"))))
-        known = reader.GetTimeValues()
-        times = [known.GetValue(i) for i in range(known.GetNumberOfTuples())] if known else []
-        if not times:
-            raise LoadError(f"計算結果の時刻を読めませんでした。\n{folder}")
-        value = min(times, key=lambda t: abs(t - time))
+        value = _select(reader, folder, time)
 
         # 中止を早く効かせるため、メッシュ → 量を1つずつ、の順に分けて読む
         tick(0)
@@ -221,6 +239,35 @@ class FoamCase:
             tick()
         reader.RemoveObserver(tag)
         return reader, grid, blocks, loaded
+
+    def raw(self, time: float, fields) -> tuple[list, dict[str, list]]:
+        """評価値の計算用に、節点へ平均する前のセルと面の値を、領域ごとに分けたまま返す。"""
+        grids, patches = [], {}
+        for folder in self.folders:
+            errors = []
+            reader = vtkOpenFOAMReader()
+            reader.SetFileName(str(folder / "case.foam"))
+            reader.SetCreateCellToPoint(False)
+            reader.AddObserver(vtkCommand.ErrorEvent, lambda *_, e=errors: e.append(1))
+            reader.UpdateInformation()
+            value = _select(reader, folder, time)
+            reader.DisableAllCellArrays()
+            reader.DisableAllPointArrays()
+            reader.DisableAllLagrangianArrays()
+            for name in fields:
+                reader.SetCellArrayStatus(name, 1)
+            reader.UpdateTimeStep(value)
+            blocks = dict(_blocks(reader.GetOutput()))
+            grid = blocks.pop("internalMesh", None)
+            if grid is None or grid.GetNumberOfCells() == 0:
+                raise LoadError(f"メッシュを読めませんでした。壊れているか、書き込み途中の可能性があります。\n{folder}")
+            if errors or not all(grid.GetCellData().HasArray(name) for name in fields):
+                raise LoadError(f"量を読めませんでした: {'、'.join(fields)}\n{folder}", "field.unreadable")
+            grids.append(grid)
+            for name, block in blocks.items():
+                if block.GetNumberOfCells():
+                    patches.setdefault(name, []).append(block)
+        return grids, patches
 
     def _values(self, block):
         return block.GetPointData() if len(self.folders) == 1 else block.GetCellData()
@@ -294,6 +341,19 @@ def _keys(data) -> np.ndarray:
     x, y, z = xyz.view(np.uint32).astype(np.uint64).T
     key = (x << np.uint64(32) | y) * np.uint64(0x9E3779B97F4A7C15)
     return (key ^ key >> np.uint64(31) ^ z) * np.uint64(0xBF58476D1CE4E5B9)
+
+
+def _select(reader, folder, time) -> float:
+    """内部の格子と物体・境界の面だけを読むようにして、指定に最も近い時刻を返す。"""
+    for i in range(reader.GetNumberOfPatchArrays()):
+        name = reader.GetPatchArrayName(i)
+        reader.SetPatchArrayStatus(name, int(name == "internalMesh" or (
+            name.startswith("patch/") and not name.startswith("patch/procBoundary"))))
+    known = reader.GetTimeValues()
+    times = [known.GetValue(i) for i in range(known.GetNumberOfTuples())] if known else []
+    if not times:
+        raise LoadError(f"計算結果の時刻を読めませんでした。\n{folder}")
+    return min(times, key=lambda t: abs(t - time))
 
 
 def _blocks(tree):

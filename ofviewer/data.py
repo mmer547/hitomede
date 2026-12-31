@@ -73,7 +73,7 @@ class Frame:
 def discover(path) -> Case:
     path = Path(path).resolve()
     if not path.exists():
-        raise LoadError(f"ファイルが見つかりません。\n{path}")
+        raise LoadError(f"ファイルが見つかりません。\n{path}", "case.not_found")
     if path.suffix not in EXTENSIONS and (root := find_case(path)):
         try:
             foam = FoamCase(root)
@@ -95,7 +95,8 @@ def discover(path) -> Case:
         if vtm.exists() and any(_same(p, path) for p in _parse_vtm(vtm)[0]):
             path = vtm
     if path.suffix not in EXTENSIONS:
-        raise LoadError("対応しているのは、OpenFOAMのケースフォルダと .foam / .vtu / .vtm / .vtk / .series ファイルです。")
+        raise LoadError("対応しているのは、OpenFOAMのケースフォルダと .foam / .vtu / .vtm / .vtk / .series ファイルです。",
+                        "case.unsupported")
 
     if path.suffix == ".series":
         entries = _read_series(path)
@@ -103,7 +104,7 @@ def discover(path) -> Case:
     else:
         entries, name = _siblings(path)
     if not entries:
-        raise LoadError(f"読み込める結果がありません。\n{path}")
+        raise LoadError(f"読み込める結果がありません。\n{path}", "case.no_results")
     steps = [_make_step(p, t) for t, p in entries]
     first = steps[0].volumes[0]
     return Case(name, steps, first.exists() and "<!-- case='" in _head(first))
@@ -135,7 +136,7 @@ def _main_file(folder: Path) -> Path:
             found = sorted(p for p in d.glob(pattern) if p.stem != "boundary")
             if found:
                 return found[0]
-    raise LoadError(f"フォルダの中に、OpenFOAMの結果もVTKファイルも見つかりません。\n{folder}")
+    raise LoadError(f"フォルダの中に、OpenFOAMの結果もVTKファイルも見つかりません。\n{folder}", "case.no_results")
 
 
 def _read_series(path: Path):
@@ -406,6 +407,72 @@ def _to_point_data(data):
         data = out
     data.GetCellData().Initialize()
     return data
+
+
+def raw_step(step: Step, fields) -> tuple[list, dict[str, list]]:
+    """評価値の計算用に、結果ファイルの値をそのまま読む。(内部の格子の一覧, {面の名前: 面の一覧})"""
+    if step.foam:
+        return step.foam.raw(step.time, fields)
+    grids = [_read_raw(p, fields) for p in step.volumes]
+    if not all(isinstance(g, vtkUnstructuredGrid) and g.GetNumberOfCells() for g in grids):
+        raise LoadError(f"流れ場のメッシュ (UnstructuredGrid) が入っていないファイルです。\n{step.volumes[0]}")
+    patches = {}
+    for name, path in step.patches:
+        surface = _read_raw(path, fields)
+        if isinstance(surface, vtkPolyData) and surface.GetNumberOfCells():
+            patches.setdefault(name, []).append(surface)
+    return grids, patches
+
+
+def _read_raw(path: Path, fields):
+    if not path.exists():
+        raise LoadError(f"ファイルが見つかりません。\n{path}", "case.not_found")
+    errors = []
+    if path.suffix == ".vtk":
+        reader = vtkDataSetReader()
+        reader.ReadAllScalarsOn()
+        reader.ReadAllVectorsOn()
+        reader.ReadAllFieldsOn()
+    else:
+        reader = vtkXMLUnstructuredGridReader() if path.suffix == ".vtu" else vtkXMLPolyDataReader()
+    reader.AddObserver(vtkCommand.ErrorEvent, lambda *_: errors.append(1))
+    reader.SetFileName(str(path))
+    if path.suffix != ".vtk":
+        reader.UpdateInformation()
+        for i in range(reader.GetNumberOfCellArrays()):
+            reader.SetCellArrayStatus(reader.GetCellArrayName(i), int(reader.GetCellArrayName(i) in fields))
+        for i in range(reader.GetNumberOfPointArrays()):
+            reader.SetPointArrayStatus(reader.GetPointArrayName(i), int(reader.GetPointArrayName(i) in fields))
+    reader.Update()
+    if errors or reader.GetOutput() is None:
+        raise LoadError(f"ファイルを読めませんでした。壊れているか、書き込み途中の可能性があります。\n{path}")
+    return reader.GetOutput()
+
+
+def names_in(step: Step) -> list[str] | None:
+    """メッシュを読まずに分かる、量の名前。旧形式の .vtk では分からないので None。"""
+    if step.foam:
+        return step.foam.fields_at(step.time)
+    path = step.volumes[0]
+    if path.suffix != ".vtu" or not path.exists():
+        return None
+    errors = []
+    reader = vtkXMLUnstructuredGridReader()
+    reader.AddObserver(vtkCommand.ErrorEvent, lambda *_: errors.append(1))
+    reader.SetFileName(str(path))
+    reader.UpdateInformation()
+    if errors:
+        raise LoadError(f"ファイルを読めませんでした。壊れているか、書き込み途中の可能性があります。\n{path}")
+    names = {reader.GetPointArrayName(i) for i in range(reader.GetNumberOfPointArrays())} \
+        | {reader.GetCellArrayName(i) for i in range(reader.GetNumberOfCellArrays())}
+    return sorted(n for n in names if n and not HIDDEN_FIELDS.match(n))
+
+
+def inside(limits, position: float) -> float:
+    """断面の位置を計算領域の中に収める。外枠と重なると断面が欠けるため、わずかに内側にする。"""
+    lo, hi = limits
+    margin = 1e-4 * (hi - lo)
+    return float(np.clip(position, lo + margin, hi - margin))
 
 
 def _on_box(points: np.ndarray, bounds) -> np.ndarray:

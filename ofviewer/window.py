@@ -25,24 +25,12 @@ from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget  # noqa:
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor  # noqa: E402
 from vtkmodules.vtkRenderingCore import vtkCellPicker  # noqa: E402
 
-from . import theme  # noqa: E402
+from . import defaults, theme  # noqa: E402
 from .data import LoadCancelled, LoadError, Loader, discover, fields_of, home_of, image_path  # noqa: E402
+from .defaults import DENSITY_DIVIDED, LABELS  # noqa: E402
 from .scene import ABOVE, DIVERGING, PALETTES, VIRIDIS, Scene  # noqa: E402
 
 APP_NAME = "OF Viewer"
-LABELS = {
-    "p": "圧力", "p_rgh": "圧力 (静水圧を除く)", "U": "流速", "T": "温度", "rho": "密度",
-    "k": "乱流エネルギー", "epsilon": "乱流散逸率", "omega": "比散逸率", "nut": "乱流粘性",
-    "nuTilda": "修正乱流粘性", "alphat": "乱流熱拡散", "wallShearStress": "壁面せん断応力",
-    "yPlus": "y+", "vorticity": "渦度", "Q": "Q値", "phi": "流量", "Cp": "圧力係数",
-    "UMean": "平均流速", "pMean": "平均圧力", "alpha.water": "水の割合", "total(p)": "全圧", "Ma": "マッハ数",
-}
-# OpenFOAMの結果はSI単位系なので、単位の記録がなくても、次元が決まっている量だけ補う。
-# 圧力や壁面せん断応力はソルバーによって密度で割った値になるため、推測しない。
-FOAM_UNITS = {"U": "m/s", "UMean": "m/s", "T": "K", "rho": "kg/m³", "k": "m²/s²", "epsilon": "m²/s³",
-              "omega": "1/s", "nut": "m²/s", "nuTilda": "m²/s", "vorticity": "1/s", "Q": "1/s²",
-              "yPlus": "-", "Cp": "-", "Ma": "-", "alpha.water": "-"}
-DENSITY_DIVIDED = {"p", "p_rgh", "pMean", "total(p)", "wallShearStress"}
 NARROW = 900  # これより狭い窓では設定を畳む
 
 
@@ -664,8 +652,8 @@ class Window(QMainWindow):
         folder = Path(path)
         self.settings.setValue("folder", str(folder if folder.is_dir() else folder.parent))
         self.loader, self.step, self.fields = loader, step, fields
-        self._units = {**FOAM_UNITS, **case.units} if case.is_foam else {}
-        self.view.length_unit = "m" if case.is_foam else ""
+        self._units = defaults.units_of(case)
+        self.view.length_unit = defaults.length_unit_of(case)
         self.view.case = case.name
         self.home = home_of(path)
         self._show_case_name()
@@ -678,9 +666,7 @@ class Window(QMainWindow):
         v, scene = self.view, self.scene
         with self._busy():
             scene.set_frame(frame)
-            vectors = [n for n, c in self.fields if c == 3]
-            v.velocity = next((n for n in ("U", "UMean", "velocity", "Velocity") if n in vectors),
-                              vectors[0] if vectors else "")
+            v.velocity = defaults.velocity_of(self.fields)
             v.velocity_unit = self._units.get(v.velocity, "")
             v.seed_point = None
             v.flip = False
@@ -703,9 +689,9 @@ class Window(QMainWindow):
                 self.seed_combo.addItem(f"面「{p.name}」から流す", p.name)
             v.seed = "section"
             self.seed_hint.hide()
-            focus, size = scene.focus_bounds(), scene.bounds[:, 1] - scene.bounds[:, 0]
-            spread = max((focus[:, 1] - focus[:, 0]) / size) * 1.2
-            self._quiet(self.spread_slider, self.spread_slider.setValue, int(max(5, min(100, spread * 100))))
+            focus = scene.focus_bounds()
+            self._quiet(self.spread_slider, self.spread_slider.setValue,
+                        round(defaults.spread_of(scene.bounds, focus) * 100))
 
             self._fill_parts(frame)
 
@@ -718,9 +704,8 @@ class Window(QMainWindow):
             self._show_time(self.step)
             self._sync_time()
 
-            thin = int(size.argmin())
-            flat = size[thin] < 0.05 * sorted(size)[1]  # 2次元計算は厚み方向の断面にする
-            v.axis = thin if flat else 1
+            flat = defaults.is_flat(scene.bounds)
+            v.axis = defaults.axis_of(scene.bounds)
             self.axis_group.button(v.axis).setChecked(True)
             v.position = float(focus[v.axis].mean())
             self._sync_position()
@@ -852,10 +837,7 @@ class Window(QMainWindow):
         is_vector = dict(self.fields)[v.field] == 3
         self.component_combo.setVisible(is_vector)
         v.component = self.component_combo.currentIndex() - 1 if is_vector else -1
-        title = LABELS.get(v.field, v.field)
-        if is_vector:
-            title += "の大きさ" if v.component < 0 else f"の{'XYZ'[v.component]}成分"
-        v.title = title
+        v.title = defaults.title_of(v.field, v.component, is_vector)
         v.unit = self._units.get(v.field, "")
         self.unit_edit.setText(v.unit)
         self._show_unit_note()
@@ -958,7 +940,7 @@ class Window(QMainWindow):
         self._quiet(self.pos_slider, self.pos_slider.setValue,
                     round((self.view.position - lo) / (hi - lo) * 1000))
         self.pos_spin.blockSignals(True)
-        digits = max(0, min(8, 4 - len(str(int(max(abs(hi - lo), 1)))) + (3 if hi - lo < 1 else 0)))
+        digits = defaults.digits_of(lo, hi)
         self.view.digits = digits
         self.pos_spin.setDecimals(digits)
         self.pos_spin.setSuffix(f" {self.view.length_unit}" if self.view.length_unit else "")

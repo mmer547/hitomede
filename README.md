@@ -48,13 +48,19 @@ OpenFOAMの結果を見るための、設計者向けビューワーです。ケ
 - 形状表面のLICは、壁面の流速が0なので、壁に接するセルの流速で描いています。
 - 色の範囲は時刻を変えても固定です。合わせ直すときは「全体の範囲」を押します。
 
+## スクリプト・AIからの利用
+
+`ofviewer-cli` で、画面を出さずに画像と評価値 (面平均、流量、最大値など) を作れます。使い方は [docs/AI_READY.md](docs/AI_READY.md) を見てください。
+
 ## 開発
 
 ```powershell
 uv venv --python 3.11 .venv
-uv pip install --system-certs --python .venv\Scripts\python.exe -r requirements.txt pyinstaller
+uv pip install --system-certs --python .venv\Scripts\python.exe -r requirements.txt pyinstaller rfc3339-validator
 .venv\Scripts\python.exe -m unittest discover tests   # テスト
 .\build.ps1                                            # 配布用exe
 ```
 
 `ofviewer/data.py` 読み込み / `ofviewer/foam.py` OpenFOAMのケースの読み込み / `ofviewer/scene.py` 3D表示 / `ofviewer/window.py` 画面 / `ofviewer/theme.py` 画面の色
+
+`ofviewer/defaults.py` 初期設定と単位 / `ofviewer/colors.py` 色の定義 / `ofviewer/api.py` 要求の検査と実行 / `ofviewer/cli.py` コマンドライン / `ofviewer/render.py` 画面なしの画像 / `ofviewer/metrics.py` 評価値

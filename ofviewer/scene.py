@@ -31,8 +31,8 @@ from vtkmodules.vtkRenderingCore import (vtkActor, vtkActor2D, vtkCoordinate, vt
                                          vtkWindowToImageFilter)
 from vtkmodules.vtkRenderingLICOpenGL2 import vtkSurfaceLICMapper
 
-from .data import OWNER, Frame, array, face_areas, face_centers, outer_surface
-from .theme import FIGURE, rgb
+from .colors import FIGURE, rgb
+from .data import OWNER, Frame, array, face_areas, face_centers, inside, outer_surface
 
 vtkSMPTools.SetBackend("STDThread")
 vtkSMPTools.Initialize(min(16, os.cpu_count() or 1))
@@ -476,9 +476,7 @@ class Scene:
     def update_plane(self):
         """断面位置・向き・カットの変更を反映する。"""
         v = self.view
-        lo, hi = self.bounds[v.axis]
-        margin = 1e-4 * (hi - lo)  # 外枠と重なると断面が欠けるため、わずかに内側にする
-        v.position = float(np.clip(v.position, lo + margin, hi - margin))
+        v.position = inside(self.bounds[v.axis], v.position)
         origin = self.bounds.mean(axis=1)
         origin[v.axis] = v.position
         normal = np.eye(3)[v.axis]
