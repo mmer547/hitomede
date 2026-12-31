@@ -37,7 +37,6 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           QT_QPA_PLATFORM: xcb
-          VTK_DEFAULT_OPENGL_WINDOW: vtkEGLRenderWindow
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python -X faulthandler -m unittest discover -s tests -v
 
   windows:

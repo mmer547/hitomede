@@ -327,7 +327,8 @@ class Images(Base):
 
     def test_every_display_draws_something_different(self):
         shows = [[], ["slice"], ["cut"], ["streams"], ["vectors"], ["lic"]]
-        report, images = self.draw(*({"show": s, "view": "-y", "section": section("y", 1.3)} for s in shows))
+        # 断面の正面からは slice と cut が重なるので、切断後の側面も見える斜めから比較する。
+        report, images = self.draw(*({"show": s, "view": "iso", "section": section("y", 1.3)} for s in shows))
         self.assertEqual(report["warnings"], [])
         for i, a in enumerate(images):
             self.assertEqual(a.shape[:2], (300, 400))
