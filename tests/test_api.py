@@ -275,6 +275,8 @@ class Requests(Base):
                 mock.patch.object(api, "raw_step", side_effect=AssertionError):
             report = self.execute(self.request("validate", metrics=[AVERAGE]))
         self.assertEqual((report["exit_code"], codes(report, "warnings")), (0, [("validate.not_checked", None)]))
+        report = self.execute(self.request("validate", metrics=[AVERAGE]), parent=self.dir, reason="x")
+        self.assertIn(("lineage.not_recorded", None), codes(report, "warnings"))
 
     def test_output_never_overwrites_or_enters_case(self):
         before = {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in (self.dir / "case").rglob("*")}

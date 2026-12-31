@@ -387,7 +387,7 @@ class Display(unittest.TestCase):
             s.look("-y")
             for part in s.part_actors.values():
                 part.VisibilityOff()
-            s.legend.VisibilityOff()
+            s.legend.show(False)
             s.renderer.ResetCamera(s.section.GetBounds())
             s.renderer.GetActiveCamera().Zoom(2.5)
             s.window.Render()
@@ -422,7 +422,7 @@ class Display(unittest.TestCase):
         parts = [data.Part("上", side(1.0, 40, False), True, False), data.Part("下", side(1.0, 0, True), True, False)]
         for order in (parts, parts[::-1]):
             s = scene_of(data.Frame(self.frame.grid, order, 0), field="p", vmin=0, vmax=40)
-            s.legend.VisibilityOff()
+            s.legend.show(False)
             for look, bright, perspective in (("+z", True, False), ("-z", False, False), ("+z", True, True), ("-z", False, True)):
                 s.set_perspective(perspective)
                 s.look(look)
@@ -510,6 +510,32 @@ class Colors(unittest.TestCase):
         lut.GetColor(0, rgb)
         self.assertLess(max(rgb) - min(rgb), .05)
 
+    def test_legend_ticks_match_bar(self):
+        """目盛りの高さにある帯の色が、その値の色と一致する。範囲外の色見本が出ても、窓が小さくても。"""
+        for size in ((1200, 800), (420, 320)):
+            for limits in ((0, 40), (10, 20)):
+                s = scene_of(self.frame, slice=True)
+                s.window.SetSize(*size)
+                s.view.field, s.view.title, s.view.unit = "p", "圧力", "Pa"
+                s.view.vmin, s.view.vmax = limits
+                s.update_colors()
+                s.window.Render()
+                grab = vtkWindowToImageFilter()
+                grab.SetInput(s.window)
+                grab.ReadFrontBufferOff()
+                grab.Update()
+                a = vtk_to_numpy(grab.GetOutput().GetPointData().GetScalars()).reshape(size[1], size[0], 3).astype(int)
+                bar = a[:, int(s.legend.left) + 14]
+                for i, label in enumerate(s.legend.labels):
+                    self.assertAlmostEqual(float(label.GetInput()), limits[0] + (limits[1] - limits[0]) * i / 4)
+                    y = label.GetPosition()[1]
+                    near = int(np.clip(round(y), s.legend.bottom + 2, s.legend.top - 3))
+                    np.testing.assert_allclose(bar[near], s.table[int((near + .5 - s.legend.bottom) / (s.legend.top - s.legend.bottom) * 256)] * 255,
+                                               atol=8)
+                    x = int(label.GetPosition()[0])
+                    rows = np.flatnonzero((a[int(y) - 14:int(y) + 15, x:x + 40].max(axis=2) < 130).any(axis=1))
+                    self.assertAlmostEqual((rows.min() + rows.max()) / 2 - 14, 0, delta=3)  # 文字の中心も目盛りの高さ
+
     def test_every_palette(self):
         """選んだ配色が使われ、範囲外の色と紛れない。"""
         hexes = lambda c: np.array(theme.rgb(c))
@@ -552,7 +578,7 @@ class Colors(unittest.TestCase):
         s.update_colors()
         self.assertEqual(s.is_clipped, (False, True))
         self.assertIn("上限超え", s.caption_text())
-        self.assertIn("単位未設定", s.legend.GetTitle())  # 分からない単位を補わない
+        self.assertIn("単位未設定", s.legend.title.GetInput())  # 分からない単位を補わない
 
 
 if __name__ == "__main__":

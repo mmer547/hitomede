@@ -121,6 +121,8 @@ def capabilities() -> dict:
             "評価値はセル値と境界面の値、画像の色は節点へ平均した値を使うため、最小・最大は一致しないことがある。",
             "値の記録がない境界面 (cyclic など) では、隣のセルの値などで代用し、警告を付ける。",
             "flow_rate は面の流速から計算する。ソルバーの phi とは一致しないことがある。",
+            "時刻が秒か、定常計算の反復回数かは判定しない。",
+            "2次元計算の flow_rate は、メッシュの厚さの分だけの値。",
             "画像の作成にはOpenGLが要る。動作を確認したのはWindowsだけ。",
         ],
         "examples": [f"{COMMAND} inspect <ケース> --json", f"{COMMAND} inspect <ケース> --load --json",
@@ -515,6 +517,9 @@ class _Run:
         if self.request["operation"] == "validate":
             self.warnings.append(Issue("validate.not_checked", "メッシュを読むまで確認できない項目があります: " + "、".join(plan.unchecked),
                                        None, "run の実行時に検査します。"))
+            if self.parent is not None:
+                self.warnings.append(Issue("lineage.not_recorded", "validate では、親の実行との関係を検査も記録もしません。", None,
+                                           "run に --parent と --reason を付けてください。"))
             return
         self.run(plan)
 
@@ -668,8 +673,10 @@ class _Run:
                                        path, "元の解析のログと収束を確認してください。"))
                     continue
                 unit = "m³/s" if metric["statistic"] == "flow_rate" else _public_unit(plan.units[metric["field"]])
-                self.metrics[metric["name"]] = {"value": value, "unit": unit,
-                                                "definition": f"{describe(metric, plan.length_unit)}、時刻 {plan.step.time:g}"}
+                text = f"{describe(metric, plan.length_unit)}、時刻 {plan.step.time:g}"
+                if metric["statistic"] == "flow_rate" and plan.step.foam and "empty" in plan.step.foam.patches.values():
+                    text += f"、2次元計算の厚さ {min(raw.bounds[:, 1] - raw.bounds[:, 0]):.4g} m の分"
+                self.metrics[metric["name"]] = {"value": value, "unit": unit, "definition": text}
         self.warnings += _assumed_values(plan, needed)
         for name in sorted(raw.from_points if raw else ()):
             self.warnings.append(Issue("metric.point_data_used", f"「{name}」にはセルの値がないため、節点の値を平均して使いました。", None,

@@ -16,7 +16,7 @@
     "time": {
       "anyOf": [{"const": "latest"}, {"type": "number", "minimum": 0}],
       "default": "latest",
-      "description": "結果の時刻。\"latest\" か、inspect の times にある数値。近い時刻への読み替えはしない。"
+      "description": "結果の時刻。\"latest\" か、inspect の times にある数値。近い時刻への読み替えはしない。定常計算では反復回数のことがある。"
     },
     "units": {
       "type": "object",
@@ -59,7 +59,7 @@
         "value": {"type": "number"},
         "unit": {
           "enum": ["m", "file"],
-          "description": "file は、ファイルに記録された座標の数値そのもの。m は、OpenFOAMの結果だと分かる場合だけ使える。"
+          "description": "m か file。mm などは、数値も m に換算する (例 5 mm は value 0.005、unit \"m\")。file は、ファイルに記録された座標の数値そのもの。m は、OpenFOAMの結果だと分かる場合だけ使える。"
         }
       }
     },

@@ -16,7 +16,12 @@
     "name": {"type": "string"},
     "format": {"enum": ["openfoam", "vtk"]},
     "decomposed": {"type": "boolean", "description": "processor* に分割されたまま読んでいるか。"},
-    "times": {"type": "array", "items": {"type": "number"}, "minItems": 1},
+    "times": {
+      "type": "array",
+      "items": {"type": "number"},
+      "minItems": 1,
+      "description": "保存された時刻。非定常計算では秒、定常計算では反復回数のことが多い。どちらかは判定しない。"
+    },
     "time": {"type": "number", "description": "fields と patches を調べた時刻。"},
     "length_unit": {"type": ["string", "null"], "description": "座標の単位。null は記録なし。"},
     "fields": {

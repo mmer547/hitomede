@@ -23,16 +23,15 @@ from vtkmodules.vtkFiltersCore import (vtkCellDataToPointData, vtkExtractCells, 
 from vtkmodules.vtkFiltersFlowPaths import vtkStreamTracer
 from vtkmodules.vtkFiltersModeling import vtkOutlineFilter
 from vtkmodules.vtkFiltersPoints import vtkPointInterpolator, vtkVoronoiKernel
-from vtkmodules.vtkFiltersSources import vtkArrowSource, vtkPlaneSource
+from vtkmodules.vtkFiltersSources import vtkArrowSource
 from vtkmodules.vtkIOImage import vtkPNGWriter
-from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
-from vtkmodules.vtkRenderingCore import (vtkActor, vtkActor2D, vtkCoordinate, vtkGlyph3DMapper,
-                                         vtkPolyDataMapper, vtkPolyDataMapper2D, vtkRenderer, vtkTextActor,
+from vtkmodules.vtkRenderingCore import (vtkActor, vtkGlyph3DMapper, vtkPolyDataMapper, vtkRenderer, vtkTextActor,
                                          vtkWindowToImageFilter)
 from vtkmodules.vtkRenderingLICOpenGL2 import vtkSurfaceLICMapper
 
 from .colors import FIGURE, rgb
 from .data import OWNER, Frame, array, face_areas, face_centers, inside, outer_surface
+from .legend import Legend
 
 vtkSMPTools.SetBackend("STDThread")
 vtkSMPTools.Initialize(min(16, os.cpu_count() or 1))
@@ -221,7 +220,7 @@ class Scene:
         self.outline_actor = self._actor(outline_mapper, lighting=False)
         self.outline_actor.VisibilityOff()
 
-        self.legend = self._make_legend()
+        self.legend = Legend(self.renderer, self._text_style)
         self.caption = vtkTextActor()  # 図題。画像だけを見ても条件が分かるようにする
         self.caption.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
         self.caption.SetPosition(0.012, 0.98)
@@ -230,6 +229,7 @@ class Scene:
         self._text_style(self.caption.GetTextProperty(), 16)
         self.renderer.AddViewProp(self.caption)
         self.table = fill_lut(self.lut, 0, 1, False)
+        self.legend.set_scale(0, 1, self.table)
         self.is_clipped = False, False
         self.set_theme(FIGURE)
         self.renderer.AddObserver("StartEvent", self._annotate)
@@ -239,10 +239,8 @@ class Scene:
         self.outline_actor.GetProperty().SetColor(*rgb(theme.subtext))
         for a in (self.place_actor, self.place_edge_actor):
             a.GetProperty().SetColor(*rgb(theme.accent))
-        for p in (self.legend.GetTitleTextProperty(), self.legend.GetLabelTextProperty(),
-                  self.legend.GetAnnotationTextProperty(), self.caption.GetTextProperty()):
-            p.SetColor(*rgb(theme.text))
-        self.legend_plate.GetProperty().SetColor(*rgb(theme.panel))
+        self.legend.set_theme(rgb(theme.text), rgb(theme.panel))
+        self.caption.GetTextProperty().SetColor(*rgb(theme.text))
         self.caption.GetTextProperty().SetBackgroundColor(*rgb(theme.panel))
         self.caption.GetTextProperty().SetBackgroundOpacity(0.85)
 
@@ -278,36 +276,6 @@ class Scene:
         self.renderer.AddActor(a)
         return a
 
-    def _make_legend(self):
-        bar = vtkScalarBarActor()
-        bar.SetLookupTable(self.lut)
-        bar.SetNumberOfLabels(5)
-        bar.SetLabelFormat("{:.4g}")
-        bar.UnconstrainedFontSizeOn()
-        bar.SetBarRatio(0.22)
-        bar.SetVerticalTitleSeparation(14)
-        bar.SetAboveRangeAnnotation("")  # 図に重なるので、説明は図題に書く
-        bar.SetBelowRangeAnnotation("")
-        for prop, size in ((bar.GetTitleTextProperty(), 16), (bar.GetLabelTextProperty(), 15),
-                           (bar.GetAnnotationTextProperty(), 13)):
-            self._text_style(prop, size)
-        bar.SetTextPad(10)
-        bar.VisibilityOff()
-        # 凡例の下地。標準の下地は日本語の見出しが上にはみ出すので、ひと回り大きく自前で描く
-        self._plate = vtkPlaneSource()
-        in_window = vtkCoordinate()
-        in_window.SetCoordinateSystemToNormalizedViewport()
-        mapper = vtkPolyDataMapper2D()
-        mapper.SetInputConnection(self._plate.GetOutputPort())
-        mapper.SetTransformCoordinate(in_window)
-        self.legend_plate = vtkActor2D()
-        self.legend_plate.SetMapper(mapper)
-        self.legend_plate.GetProperty().SetOpacity(0.85)
-        self.legend_plate.VisibilityOff()
-        self.renderer.AddViewProp(self.legend_plate)
-        self.renderer.AddViewProp(bar)
-        return bar
-
     @staticmethod
     def _text_style(prop, size):
         prop.SetFontSize(size)
@@ -326,16 +294,7 @@ class Scene:
         w, h = self.renderer.GetSize()
         if not self.frame or not w or not h:
             return
-        width, height = min(150 / w, .3), min(430 / h, .8)
-        self.legend.SetWidth(width)
-        self.legend.SetHeight(height)
-        x, y = 1 - width - 16 / w, max(0.02, .5 - height / 2)
-        self.legend.GetPositionCoordinate().SetValue(x, y)
-        x0, x1, y0, y1 = x - 8 / w, x + width + 4 / w, y - 8 / h, y + height + 12 / h
-        self._plate.SetOrigin(x0, y0, 0)
-        self._plate.SetPoint1(x1, y0, 0)
-        self._plate.SetPoint2(x0, y1, 0)
-        self.legend_plate.SetVisibility(self.legend.GetVisibility())
+        self.legend.place(w, h)
         text = self.caption_text()
         if text != self.caption.GetInput():
             self.caption.SetInput(text)
@@ -564,10 +523,9 @@ class Scene:
         # 本当に範囲外があるときだけ別色にする (丸め誤差で最大値そのものが範囲外になるのを防ぐ)
         self.lut.SetUseBelowRangeColor(below)
         self.lut.SetUseAboveRangeColor(above)
-        self.legend.SetDrawBelowRangeSwatch(below)
-        self.legend.SetDrawAboveRangeSwatch(above)
+        self.legend.set_scale(lo, hi, self.table, rgb(v.below[1]) if below else None, rgb(ABOVE[1]) if above else None)
         unit = f"[{v.unit}]" if v.unit else "[単位未設定]"
-        self.legend.SetTitle("\n".join(textwrap.wrap(v.title, 15) + [unit]))
+        self.legend.title.SetInput("\n".join(textwrap.wrap(v.title, 15) + [unit]))
         self._color(self.section)
         for name, data in self._part_data.items():
             self._color(data)
@@ -577,7 +535,7 @@ class Scene:
             if m.GetInputDataObject(0, 0):
                 self._color(m.GetInputDataObject(0, 0))
         self._style_arrows()
-        self.legend.SetVisibility(bool(v.field))
+        self.legend.show(bool(v.field))
 
     def _compute_near_wall(self):
         """壁面では流速が0なので、壁に接するセルの流速を面に写す。"""
