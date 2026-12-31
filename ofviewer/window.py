@@ -16,7 +16,7 @@ from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import (QGuiApplication, QIcon, QImage, QKeySequence, QLinearGradient, QPainter,  # noqa: E402
                            QPixmap, QShortcut)  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox,  # noqa: E402
-                               QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QSlider,
                                QStackedLayout, QVBoxLayout, QWidget)
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor  # noqa: E402
@@ -25,9 +25,10 @@ from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget  # noqa:
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor  # noqa: E402
 from vtkmodules.vtkRenderingCore import vtkCellPicker  # noqa: E402
 
-from . import defaults, theme  # noqa: E402
+from . import api, defaults, handover, theme  # noqa: E402
 from .data import LoadCancelled, LoadError, Loader, discover, fields_of, home_of, image_path  # noqa: E402
 from .defaults import DENSITY_DIVIDED, LABELS  # noqa: E402
+from .render import BadImage, resolve  # noqa: E402
 from .scene import ABOVE, DIVERGING, PALETTES, VIRIDIS, Scene  # noqa: E402
 
 APP_NAME = "OF Viewer"
@@ -97,6 +98,8 @@ class Window(QMainWindow):
         self.mode_buttons = []
         self._units: dict[str, str] = {}
         self._was_narrow = False
+        self.source = Path()  # 開くときに指定された場所
+        self.image_name, self.kept_metrics = "view", []  # 読み込んだ条件のうち、保存し直すときに引き継ぐもの
         self.home = Path()  # 開いた結果のある場所。画像はここに保存する
         self.icon_buttons = []  # (ボタン, 絵の名前)
         self._before_cut = None  # カットで変える前の (隠していた外枠の面, 濃さ)
@@ -189,6 +192,7 @@ class Window(QMainWindow):
         menu = QMenu(self.open_button)
         menu.addAction("フォルダを選ぶ (OpenFOAMのケース)", self.open_folder)
         menu.addAction("ファイルを選ぶ\tCtrl+O", self.open_dialog)
+        menu.addAction("保存した条件を選ぶ", self.open_conditions)
         self.open_button.setMenu(menu)
         row.addWidget(self.open_button)
         self.case_label = QLabel("", objectName="casename")
@@ -389,6 +393,14 @@ class Window(QMainWindow):
         self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData(self.settings.value("theme", "auto"))))
         self.theme_combo.activated.connect(self._theme_changed)
         box.addWidget(self.theme_combo)
+
+        # --- 条件
+        box = self._section(root, "条件の受け渡し")
+        self.conditions_button = QPushButton("条件を保存")
+        self.conditions_button.setToolTip("いまの表示をファイルに保存し、同じ画像を作り直すコマンドをコピーします。\n"
+                                          "保存したファイルをこの画面にドロップすると、同じ表示に戻ります")
+        self.conditions_button.clicked.connect(self.save_conditions)
+        box.addWidget(self.conditions_button)
         root.addStretch(1)
         for combo in self.panel.findChildren(QComboBox):
             combo.setMinimumHeight(32)
@@ -627,14 +639,149 @@ class Window(QMainWindow):
         path = event.mimeData().urls()[0].toLocalFile()
         QTimer.singleShot(0, lambda: self.open_path(path))  # エクスプローラーを待たせない
 
+    def open_conditions(self):
+        path, _ = QFileDialog.getOpenFileName(self, "保存した条件を開く", self.settings.value("folder", ""), "条件 (*.json)")
+        if path:
+            self.open_path(path)
+
     def open_path(self, path):
         if self._loading:
             return False
+        if api.is_saved(path):
+            return self._open_saved(path)
+        return self._open_result(path)
+
+    def _open_saved(self, path):
+        """CLIの要求か実行結果を開き、同じ表示にする。"""
+        try:
+            params, base, record = api.read_parameters(path)
+            plan = api.check(params, base)
+        except api.IntakeError as e:
+            self._error(f"条件を読めません。\n{e.message}\n{e.hint}")
+            return False
+        except api.Stop as e:
+            self._error("条件を読めません。\n" + "\n".join(f"{i.message}\n　{i.hint}" for i in e.issues[:5]))
+            return False
+        except (OSError, LoadError) as e:
+            self._error(f"条件を読めません。\n{e}")
+            return False
+        images = plan.params.get("images", [])
+        image = images[0] if images else None
+        if len(images) > 1:
+            names = [i["name"] for i in images]
+            name, ok = QInputDialog.getItem(self, APP_NAME, "表示する画像", names, 0, False)
+            if not ok:
+                return False
+            image = images[names.index(name)]
+        if not self._open_result(plan.params["case"], plan.step.time):
+            return False
+        self._units.update(plan.units)
+        self.view.velocity_unit = self._units.get(self.view.velocity, "")
+        self.kept_metrics = plan.params.get("metrics", [])
+        self._pick_field()
+        if image:
+            try:
+                full = resolve(image, self.loader.get(self.step), dict(self.fields)[image["field"]], self.view.length_unit)
+            except BadImage as e:
+                self._error(f"保存された表示にできないため、最初の表示にしました。\n{e.message}\n{e.hint}")
+                return False
+            self.image_name = image["name"]
+            with self._busy():
+                self._apply_image(full)
+        self.scene.update_colors()
+        self.render()
+        if text := handover.summary(record):
+            QMessageBox.information(self, "実行の記録", text)
+        return True
+
+    def _apply_image(self, image):
+        """要求の image を、画面の部品と表示に反映する。resolve() 済みであること。"""
+        v, scene = self.view, self.scene
+        quiet = self._quiet
+        self.field_combo.setCurrentIndex(self.field_combo.findData(image["field"]))
+        self.component_combo.setCurrentIndex(("magnitude", "x", "y", "z").index(image.get("component", "magnitude")))
+        self._pick_field()
+        v.axis = "xyz".index(image["section"]["axis"])
+        self.axis_group.button(v.axis).setChecked(True)
+        v.position = image["section"]["position"]["value"]
+        position = v.position
+        self._sync_position()
+        v.flip = image["keep_side"] == "negative"
+        quiet(self.flip_check, self.flip_check.setChecked, v.flip)
+        streams, vectors, seed = image["streams"], image["vectors"], image["streams"]["seed"]
+        v.seed, v.seed_point = "section", None
+        if isinstance(seed, dict):
+            v.seed = seed.get("patch", "point")
+            v.seed_point = tuple(seed["point"]) if "point" in seed else None
+        self.seed_combo.setCurrentIndex(self.seed_combo.findData(v.seed))
+        self.seed_hint.setVisible(v.seed == "point")
+        for widget, value in ((self.count_slider, streams["count"]), (self.spread_slider, round(streams["spread"] * 100)),
+                              (self.density_slider, vectors["density"]), (self.scale_slider, round(vectors["scale"] * 10)),
+                              (self.opacity_slider, round(image["surface_opacity"] * 100))):
+            quiet(widget, widget.setValue, value)
+        for widget, on in ((self.uniform_check, vectors["uniform"]), (self.colored_check, image["surface_colored"]),
+                           (self.outline_check, image["outline"]), (self.perspective_check, image["perspective"]),
+                           (self.lic_group.button(int(image["lic_on"] == "surface")), True)):
+            quiet(widget, widget.setChecked, on)
+        self._before_cut = None
+        for name, check in self.part_checks.items():
+            quiet(check, check.setChecked, name in image["parts"])
+            scene.part_actors[name].SetVisibility(name in image["parts"])
+        for key in handover.SHOWS:
+            button = getattr(self, f"{key}_button")
+            quiet(button, button.setChecked, key in image["show"])
+            setattr(v, key, key in image["show"])
+        self._sync_modes()
+        self.palette_combo.setCurrentIndex(self.palette_combo.findData(image["palette"]))
+        v.palette = image["palette"]
+        self._read_controls()
+        # つまみの刻みで丸めず、保存された値のまま描く
+        v.position, v.seed_spread, v.arrow_scale = position, streams["spread"], vectors["scale"]
+        v.surface_opacity, v.outline = image["surface_opacity"], image["outline"]
+        scene.outline_actor.SetVisibility(v.outline)
+        camera = scene.renderer.GetActiveCamera()
+        if isinstance(image["view"], str):
+            scene.set_perspective(False)
+            scene.look(image["view"])
+            scene.set_perspective(image["perspective"])
+        else:
+            camera.SetFocalPoint(image["view"]["focal_point"])
+            camera.SetPosition(image["view"]["position"])
+            camera.SetViewUp(image["view"]["view_up"])
+            camera.SetParallelScale(image["view"]["parallel_scale"])
+            camera.SetViewAngle(image["view"].get("view_angle", 30))
+            camera.SetParallelProjection(not image["perspective"])
+            scene.renderer.ResetCameraClippingRange()
+        colors = image["color_range"]
+        v.vmin, v.vmax = scene.auto_range() if colors == "auto" else (colors["min"], colors["max"])
+        scene.update_all()
+        self._set_range(v.vmin, v.vmax)
+
+    def save_conditions(self):
+        if not self.loader or self._loading:
+            return
+        folder = api.enclosing_case(self.home)
+        start = (folder.parent if folder else self.home) / f"{self.loader.case.name}_{self.view.field}.json"
+        path, _ = QFileDialog.getSaveFileName(self, "条件を保存", str(start), "条件 (*.json)")
+        if not path:
+            return
+        try:
+            command = handover.save(self, path)
+        except OSError as e:
+            self._error(f"条件を保存できませんでした。\n{e}")
+            return
+        QApplication.clipboard().setText(command)
+        self.case_label.setText(f"✓ 条件を保存し、再実行のコマンドをコピーしました: {Path(path).name}")
+        self.notice_timer.start()
+
+    def _open_result(self, path, at=None):
         self.play_button.setChecked(False)
         try:
             case = discover(path)
             loader = Loader(case)
             step = len(case.steps) - 1  # 定常計算の答えは最後の時刻
+            if at is not None:
+                step = min(range(len(case.steps)), key=lambda i: abs(case.steps[i].time - at))
             with self._progress(case.name, case.steps[step].megabytes()) as progress:
                 frame = loader.get(step, progress)
                 fields = fields_of(frame)
@@ -656,6 +803,8 @@ class Window(QMainWindow):
         self.view.length_unit = defaults.length_unit_of(case)
         self.view.case = case.name
         self.home = home_of(path)
+        self.source = Path(path).resolve()
+        self.image_name, self.kept_metrics = "view", []
         self._show_case_name()
         self.case_label.setToolTip(str(path))
         self.setWindowTitle(f"{case.name} - {APP_NAME}")

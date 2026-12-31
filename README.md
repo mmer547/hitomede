@@ -31,6 +31,8 @@ OpenFOAMの結果を見るための、設計者向けビューワーです。ケ
 - 計算領域の枠線は、「形状」のチェックを外すと消えます。
 - 画面の色は、Windowsの設定に合わせるほか、ライトとダークを選べます (設定の一番下)。
 
+- 設定欄の最後の「条件を保存」で、いまの表示をファイルに残せます。そのファイルを画面にドロップすると、同じ表示に戻ります。
+
 ## 解析担当者向けメモ
 
 - OpenFOAMのケース: フォルダのほか、`.foam`、`controlDict`、時刻フォルダを渡しても開けます。ASCII・バイナリ・圧縮 (.gz) に対応。
@@ -63,4 +65,4 @@ uv pip install --system-certs --python .venv\Scripts\python.exe -r requirements.
 
 `ofviewer/data.py` 読み込み / `ofviewer/foam.py` OpenFOAMのケースの読み込み / `ofviewer/scene.py` 3D表示 / `ofviewer/window.py` 画面 / `ofviewer/theme.py` 画面の色
 
-`ofviewer/defaults.py` 初期設定と単位 / `ofviewer/colors.py` 色の定義 / `ofviewer/api.py` 要求の検査と実行 / `ofviewer/cli.py` コマンドライン / `ofviewer/render.py` 画面なしの画像 / `ofviewer/metrics.py` 評価値
+`ofviewer/defaults.py` 初期設定と単位 / `ofviewer/colors.py` 色の定義 / `ofviewer/api.py` 要求の検査と実行 / `ofviewer/cli.py` コマンドライン / `ofviewer/render.py` 画面なしの画像 / `ofviewer/metrics.py` 評価値 / `ofviewer/handover.py` 画面とCLIの受け渡し

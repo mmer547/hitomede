@@ -32,7 +32,7 @@ from vtkmodules.vtkCommonCore import vtkOutputWindow, vtkStringOutputWindow
 
 from . import __version__, defaults
 from .data import LoadCancelled, LoadError, discover, fields_of, load_step, names_in, raw_step
-from .foam import find_case
+from .foam import DERIVED, find_case
 from .metrics import EmptyRegion, Raw, describe
 from .render import BadImage, check_position, draw, resolve
 
@@ -119,7 +119,7 @@ def capabilities() -> dict:
             "VTK形式には単位の記録がない。単位が分からない評価値は、units で指定しない限り警告を付けて省く。",
             "値の単位は換算しない。非圧縮性ソルバーの p は、密度で割った値 (m²/s²) のまま返す。",
             "評価値はセル値と境界面の値、画像の色は節点へ平均した値を使うため、最小・最大は一致しないことがある。",
-            "value の記録がない境界面では、隣のセルの値などから補われた値を使う。",
+            "値の記録がない境界面 (cyclic など) では、隣のセルの値などで代用し、警告を付ける。",
             "flow_rate は面の流速から計算する。ソルバーの phi とは一致しないことがある。",
             "画像の作成にはOpenGLが要る。動作を確認したのはWindowsだけ。",
         ],
@@ -282,7 +282,7 @@ class Plan:
     unchecked: list[str]
 
 
-def _check(params: dict, base: Path) -> Plan:
+def check(params: dict, base: Path) -> Plan:
     issues = _schema_issues("parameters", params, "/parameters")
     if issues:
         raise Stop(1, *issues)
@@ -339,6 +339,7 @@ def _check(params: dict, base: Path) -> Plan:
         if known is not None and name not in known:
             bad("patch.not_found", f"境界面「{name}」がありません。", path, f"使える境界面: {'、'.join(known)}")
 
+    empty = {p["name"] for p in patches or () if p["type"] == "empty"}
     for kind in ("images", "metrics"):
         seen = set()
         for i, item in enumerate(params.get(kind, [])):
@@ -385,6 +386,9 @@ def _check(params: dict, base: Path) -> Plan:
                     bad("patch.unavailable", "このファイルには境界面の名前がありません。", f"{path}/{key}/patch",
                         "OpenFOAMのケースか、boundary を含む foamToVTK の出力を指定してください。")
                 patch(region["patch"], f"{path}/{key}/patch")
+                if region["patch"] in empty:
+                    bad("patch.no_values", f"「{region['patch']}」は2次元計算の empty 面なので、値がありません。", f"{path}/{key}/patch",
+                        "別の境界面か断面を指定してください。")
             if "section" in region:
                 length(region["section"]["position"], f"{path}/{key}/section/position")
             if "volume" in region and metric["statistic"] == "flow_rate":
@@ -394,6 +398,9 @@ def _check(params: dict, base: Path) -> Plan:
     if issues:
         raise Stop(1, *issues)
     warnings = [w for i, m in enumerate(params.get("metrics", [])) if (w := _unit_warning(m, i, units, length_unit))]
+    if step.foam and step.time == 0:
+        warnings.append(Issue("time.initial_condition", "時刻0は初期条件で、計算した結果ではない可能性があります。", "/parameters/time",
+                              "計算が済んでいるか、inspect の times で確認してください。"))
     return Plan(params, case, step, names, components, units, length_unit, warnings, unchecked)
 
 
@@ -410,6 +417,41 @@ def _unit_warning(metric, index, units, length_unit) -> Issue | None:
 
 def _load_issue(e: LoadError, path) -> Issue:
     return Issue(e.code, str(e).replace("\n", " "), path, HINTS.get(e.code, HINTS["case.unreadable"]))
+
+
+def read_parameters(path) -> tuple[dict, Path, dict | None]:
+    """保存された条件を読む。(parameters, 相対パスの基準, 実行の記録) を返す。
+
+    path: 要求のJSON、resolved_input.json、または実行結果のフォルダ。
+    実行結果のフォルダの中の要求は、元の場所からの相対パスを含むことがあるので、resolved_input.json を使う。
+    """
+    path = Path(path).resolve()
+    folder = path if path.is_dir() else path.parent
+    record = None
+    if (folder / "report.json").is_file() and (folder / "resolved_input.json").is_file():
+        path = folder / "resolved_input.json"
+        record = {name: read_json((folder / f"{name}.json").read_bytes()) for name in ("report", "manifest")
+                  if (folder / f"{name}.json").is_file()}
+    value = read_json(path.read_bytes())
+    if isinstance(value, dict) and "parameters" in value:
+        _intake(value, None)
+        if issues := _schema_issues("request", value, ""):
+            raise Stop(1, *issues)
+        value = value["parameters"]
+    if issues := _schema_issues("parameters", value, "/parameters"):
+        raise Stop(1, *issues)
+    return value, folder, record
+
+
+def is_saved(path) -> bool:
+    """保存された条件か、実行結果のフォルダか。"""
+    path = Path(path)
+    return path.suffix.lower() == ".json" or (path.is_dir() and (path / "resolved_input.json").is_file())
+
+
+def enclosing_case(path: Path) -> Path | None:
+    """その場所を含むOpenFOAMのケース。"""
+    return next((d for d in (path, *path.parents) if d.is_dir() and find_case(d) == d), None)
 
 
 # ---------------------------------------------------------------- 実行
@@ -449,9 +491,7 @@ class _Run:
         hint = "実行ごとに、まだない別のフォルダを指定してください。"
         if out.exists():
             raise Stop(1, Issue("output.exists", f"出力先が既にあります: {out}", "/output_dir", hint))
-        spots = [out, *out.parents]
-        inside = next((d for d in spots if d.is_dir() and find_case(d) == d), None)
-        if inside:
+        if inside := enclosing_case(out):
             raise Stop(1, Issue("output.inside_case", f"出力先がOpenFOAMのケースの中にあります: {inside}", "/output_dir",
                                 "ケースの外のフォルダを指定してください。"))
         try:
@@ -470,7 +510,7 @@ class _Run:
         if (self.parent is None) != (self.reason is None) or (self.reason is not None and not self.reason.strip()):
             raise Stop(1, Issue("lineage.incomplete", "親の実行と変更理由は、両方を指定してください。", None, "--parent と --reason をそろえてください。"))
         self.log(f"検査を開始: {self.request['parameters'].get('case')}")
-        plan = _check(self.request["parameters"], self.base)
+        plan = check(self.request["parameters"], self.base)
         self.warnings += plan.warnings
         if self.request["operation"] == "validate":
             self.warnings.append(Issue("validate.not_checked", "メッシュを読むまで確認できない項目があります: " + "、".join(plan.unchecked),
@@ -630,6 +670,7 @@ class _Run:
                 unit = "m³/s" if metric["statistic"] == "flow_rate" else _public_unit(plan.units[metric["field"]])
                 self.metrics[metric["name"]] = {"value": value, "unit": unit,
                                                 "definition": f"{describe(metric, plan.length_unit)}、時刻 {plan.step.time:g}"}
+        self.warnings += _assumed_values(plan, needed)
         for name in sorted(raw.from_points if raw else ()):
             self.warnings.append(Issue("metric.point_data_used", f"「{name}」にはセルの値がないため、節点の値を平均して使いました。", None,
                                        "精度が必要なら、OpenFOAMのケースを直接指定してください。"))
@@ -679,6 +720,27 @@ class _Run:
                 "dependencies": self.dependencies, "criteria": CRITERIA}, "manifest")
         self.write("report.json", report, None)
         return report
+
+
+def _assumed_values(plan: Plan, metrics) -> list[Issue]:
+    """値の記録がなく、読み込み時の推定値を使った境界面。"""
+    if not plan.step.foam:
+        return []
+    found, read = [], {}
+    for i, metric in enumerate(plan.params.get("metrics", [])):
+        names = [metric[k]["patch"] for k in ("region", "minus") if "patch" in metric.get(k, {})]
+        if metric not in metrics or not names:
+            continue
+        field = metric["field"]
+        if field not in read:
+            read[field] = plan.step.foam.conditions(plan.step.time, field)
+        for name in names:
+            kind, has_value = read[field].get(name, ("不明", False))
+            if not has_value and kind not in DERIVED:
+                found.append(Issue("metric.boundary_value_assumed",
+                                   f"「{metric['name']}」: 境界面 {name} の {field} は値の記録がなく (境界条件 {kind})、隣のセルの値などで代用しました。",
+                                   f"/parameters/metrics/{i}", "foamToVTK の出力を指定すると、OpenFOAMが計算した境界の値を使えます。"))
+    return found
 
 
 def step_has(plan: Plan, name: str) -> bool:

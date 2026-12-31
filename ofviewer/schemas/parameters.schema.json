@@ -212,7 +212,8 @@
                 "position": {"$ref": "#/$defs/vector3"},
                 "focal_point": {"$ref": "#/$defs/vector3"},
                 "view_up": {"$ref": "#/$defs/vector3"},
-                "parallel_scale": {"type": "number", "exclusiveMinimum": 0}
+                "parallel_scale": {"type": "number", "exclusiveMinimum": 0, "description": "パースなしのとき、画面の高さの半分に当たる長さ。"},
+                "view_angle": {"type": "number", "exclusiveMinimum": 0, "maximum": 120, "default": 30, "description": "パースありのときの画角 (度)。"}
               }
             }
           ],

@@ -831,6 +831,7 @@ class Scene:
             d = np.zeros(3)
             d["xyz".index(direction[1])] = 1 if direction[0] == "+" else -1
         camera = self.renderer.GetActiveCamera()
+        camera.SetViewAngle(30)  # 下のZoomはパースでは画角を狭めるので、押すたびに狭まらないよう戻す
         camera.SetFocalPoint(center)
         camera.SetPosition(center + d * max(np.linalg.norm(extent), 1e-9))
         camera.SetViewUp(*((0, 1, 0) if direction[-1] == "z" else (0, 0, 1)))

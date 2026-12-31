@@ -138,6 +138,7 @@ def draw(image: dict, frame: Frame, path, info: dict) -> tuple[dict, list[tuple[
             camera.SetPosition(image["view"]["position"])
             camera.SetViewUp(image["view"]["view_up"])
             camera.SetParallelScale(image["view"]["parallel_scale"])
+            camera.SetViewAngle(image["view"].get("view_angle", 30))
             camera.SetParallelProjection(not image["perspective"])
             scene.renderer.ResetCameraClippingRange()
         scene.update_all()
@@ -164,7 +165,7 @@ def draw(image: dict, frame: Frame, path, info: dict) -> tuple[dict, list[tuple[
                 "section_position": float(v.position),
                 "camera": {"position": list(camera.GetPosition()), "focal_point": list(camera.GetFocalPoint()),
                            "view_up": list(camera.GetViewUp()), "parallel_scale": camera.GetParallelScale(),
-                           "perspective": not camera.GetParallelProjection()}}
+                           "view_angle": camera.GetViewAngle(), "perspective": not camera.GetParallelProjection()}}
         return used, notes
     finally:
         window.Finalize()

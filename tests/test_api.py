@@ -17,8 +17,8 @@ from vtkmodules.vtkIOImage import vtkPNGReader
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 from ofviewer import api  # noqa: E402
-from ofviewer.data import discover, raw_step  # noqa: E402
-from ofviewer.metrics import Raw  # noqa: E402
+from ofviewer.data import discover, outer_surface, raw_step  # noqa: E402
+from ofviewer.metrics import Raw, _volumes  # noqa: E402
 from sample import make_grid, write, write_foam  # noqa: E402
 
 
@@ -107,11 +107,63 @@ class Values(Base):
         write_foam(d / "processor1", (1, 2), (2, 3, 3), 2, ("procBoundary1to0", None))
         self.check(self.execute(self.request(case="split", metrics=self.METRICS)))
 
+    def test_volume_of_warped_and_polyhedral_cells(self):
+        """面が平らでないセルを隙間なく並べた箱。体積の和は箱の体積になり、各セルはOpenFOAMの定義どおりになる。"""
+        grid = make_grid(6)
+        self.assertGreater(len({grid.GetCellType(i) for i in range(grid.GetNumberOfCells())}), 1)
+        total = _volumes(grid).sum()
+        xyz = vtk_to_numpy(grid.GetPoints().GetData())
+        box = np.reshape(grid.GetBounds(), (3, 2))
+        inner = ((xyz > box[:, 0] + 1e-6) & (xyz < box[:, 1] - 1e-6)).all(axis=1)
+        solid = outer_surface(grid)  # 物体に接する節点は動かさない
+        body = {tuple(np.round(solid.GetPoint(i), 5)) for i in range(solid.GetNumberOfPoints())}
+        inner &= np.array([tuple(np.round(p, 5)) not in body for p in xyz])
+        self.assertTrue(inner.any())
+        xyz[inner] += np.random.default_rng(0).uniform(-.05, .05, (inner.sum(), 3))
+        self.assertAlmostEqual(_volumes(grid).sum() / total, 1, places=5)
+
+    def test_no_flow_through_slip_and_symmetry(self):
+        for kind in ("slip", "symmetry"):
+            for name, old in (("2/U", "type calculated;"), ("2/p", None)):
+                path = self.dir / "case" / name
+                text = path.read_text()
+                if old:  # 出口を、値の記録がない条件にする
+                    at = text.index("outlet {", text.index("boundaryField"))
+                    text = text[:at] + f"outlet {{ type {kind}; }}\n" + text[text.index("}", at) + 1:]
+                path.write_text(text)
+            metrics = [Values.METRICS[2], {**AVERAGE, "field": "U", "component": "z", "region": {"patch": "outlet"}}]
+            report = self.execute(self.request(metrics=metrics))
+            self.assertAlmostEqual(report["metrics"]["q_out"]["value"], 0, places=5)
+            self.assertAlmostEqual(report["metrics"]["p_in"]["value"], 3.5, places=5)  # 面に沿う成分は残る
+            self.assertEqual(report["warnings"], [])
+            write_foam(self.dir / "case")
+
+    def test_last_patch_is_not_mixed_with_processor_boundary(self):
+        d = self.dir / "split"
+        write_foam(d / "processor0", (1, 2), (2, 3, 3), 0, (None, "procBoundary0to1"))
+        write_foam(d / "processor1", (1, 2), (2, 3, 3), 2, ("procBoundary1to0", None))
+        for path in d.glob("processor*/2/U"):
+            path.write_text(path.read_text().replace("{ type fixedValue; value uniform (0 0 0); }", "{ type slip; }"))
+        self.assertEqual(discover(d).steps[-1].foam.conditions(2, "U")["wall"], ("slip", False))
+
+    def test_missing_boundary_value_is_pointed_out(self):
+        path = self.dir / "case" / "2" / "p"
+        text = path.read_text()
+        at = text.index("inlet {", text.index("boundaryField"))
+        path.write_text(text[:at] + "inlet { type cyclic; }\n" + text[text.index("}", at) + 1:])
+        report = self.execute(self.request(metrics=[AVERAGE]))
+        self.assertEqual(codes(report, "warnings"), [("metric.boundary_value_assumed", "/parameters/metrics/0")])
+
     def test_time_selects_result(self):
         flow = [self.METRICS[1]]
         self.assertAlmostEqual(self.execute(self.request(time=1, metrics=flow))["metrics"]["q_in"]["value"], -9, places=5)
         report = self.execute(self.request(time=1.5, metrics=flow))
         self.assertEqual((report["exit_code"], codes(report)), (1, [("time.not_found", "/parameters/time")]))
+
+    def test_initial_condition_is_pointed_out(self):
+        write_foam(self.dir / "new", (0,))
+        report = self.execute(self.request(case="new", metrics=[AVERAGE]))
+        self.assertEqual((report["exit_code"], codes(report, "warnings")), (0, [("time.initial_condition", "/parameters/time")]))
 
     def test_volume_and_section_with_polyhedra(self):
         write(make_grid(24), self.dir / "a.vtu")
@@ -189,6 +241,11 @@ class Requests(Base):
                 self.assertEqual((report["exit_code"], codes(report)), (1, [(code, "/parameters" + path)]))
                 names = {p.name for p in (self.dir / request["output_dir"]).iterdir()}
                 self.assertEqual(names, {"request.json", "report.json", "run.log"})  # 実効入力がないので manifest も作らない
+
+    def test_empty_mesh_folder(self):
+        for p in (self.dir / "case" / "constant" / "polyMesh").iterdir():
+            p.unlink()
+        self.assertEqual(codes(self.execute(self.request(metrics=[AVERAGE]))), [("case.no_mesh", "/parameters/case")])
 
     def test_file_without_length_unit(self):
         write(make_grid(4), self.dir / "a.vtu")

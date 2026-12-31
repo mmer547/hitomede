@@ -19,6 +19,10 @@ from vtkmodules.vtkIOGeometry import vtkOpenFOAMReader
 NUMBER = re.compile(r"\d+(\.\d*)?([eE][-+]?\d+)?$")
 # 物体の形ではなく、計算の都合で置かれる面。最初は隠しておく
 VIRTUAL = re.compile(r"cyclic|empty|wedge|symmetry", re.I)
+# 流れが面を横切らない境界条件。値の記録がなく、VTKは隣のセルの流速をそのまま入れる
+SLIP = {"slip", "symmetry", "symmetryPlane", "basicSymmetry"}
+# 値の記録がなくても、読み込まれる値が正しい境界条件
+DERIVED = SLIP | {"zeroGradient", "noSlip"}
 KNOWN_UNITS = {(1, -1, -2): "Pa", (1, -1, -1): "Pa·s", (1, 0, -3): "W/m²", (1, 2, -3): "W", (1, 1, -2): "N"}
 
 
@@ -123,7 +127,7 @@ class FoamCase:
 
     @staticmethod
     def _times(folder: Path) -> dict[float, str]:
-        if not (folder / "constant" / "polyMesh").is_dir():
+        if not _file(folder / "constant" / "polyMesh", "faces"):
             return {}
         return {float(d.name): d.name for d in folder.iterdir()
                 if NUMBER.match(d.name) and d.is_dir() and any(p.is_file() for p in d.iterdir())}
@@ -135,7 +139,7 @@ class FoamCase:
         if any(self.root.glob("constant/*/polyMesh")):
             return ("複数領域 (流体と固体など) のケースは、直接は読めません。\n"
                     f"foamToVTK で領域ごとに変換してから開いてください。\n{self.root}", "case.multi_region")
-        if not (self.root / "constant" / "polyMesh").is_dir():
+        if not _file(self.root / "constant" / "polyMesh", "faces"):
             return f"メッシュ (constant/polyMesh) がありません。\n{self.root}", "case.no_mesh"
         return f"計算結果 (時刻のフォルダ) がありません。\n{self.root}", "case.no_results"
 
@@ -240,9 +244,33 @@ class FoamCase:
         reader.RemoveObserver(tag)
         return reader, grid, blocks, loaded
 
+    def conditions(self, time: float, field: str) -> dict[str, tuple[str, bool]]:
+        """境界面ごとの、境界条件の種類と、値の記録があるか。"""
+        found = {}
+        for folder in self.folders:
+            path = _file(folder / self.times[time], field)
+            with (gzip.open if path.suffix == ".gz" else open)(path, "rb") as f:
+                data = f.read()
+            start = data.rfind(b"boundaryField")
+            if start < 0:
+                continue
+            text = data[start:].decode("latin-1")
+            blocks = []
+            for name in self.patches:
+                raw_name = re.escape(name.encode("utf-8").decode("latin-1"))
+                if hit := re.search(rf'[\s{{}}"]{raw_name}"?\s*\{{\s', text):
+                    blocks.append((hit.end() - 1, name))
+            blocks += [(hit.end() - 1, "") for hit in re.finditer(r"\sprocBoundary\w+\s*\{\s", text)]
+            blocks.sort()
+            for (at, name), (end, _) in zip(blocks, blocks[1:] + [(len(text), "")]):
+                if name and (kind := re.search(r"\btype\s+([\w:<>]+)\s*;", text[at:end])):
+                    found.setdefault(name, (kind[1], bool(re.search(r"\svalue\s+(non)?uniform\b", text[at:end]))))
+        return found
+
     def raw(self, time: float, fields) -> tuple[list, dict[str, list]]:
         """評価値の計算用に、節点へ平均する前のセルと面の値を、領域ごとに分けたまま返す。"""
         grids, patches = [], {}
+        conditions = {field: self.conditions(time, field) for field in fields}
         for folder in self.folders:
             errors = []
             reader = vtkOpenFOAMReader()
@@ -264,6 +292,11 @@ class FoamCase:
             if errors or not all(grid.GetCellData().HasArray(name) for name in fields):
                 raise LoadError(f"量を読めませんでした: {'、'.join(fields)}\n{folder}", "field.unreadable")
             grids.append(grid)
+            for field in fields:
+                if self.components[field] == 3:
+                    for name, (kind, has_value) in conditions[field].items():
+                        if kind in SLIP and not has_value and name in blocks and blocks[name].GetNumberOfCells():
+                            _remove_normal(blocks[name], field)
             for name, block in blocks.items():
                 if block.GetNumberOfCells():
                     patches.setdefault(name, []).append(block)
@@ -341,6 +374,21 @@ def _keys(data) -> np.ndarray:
     x, y, z = xyz.view(np.uint32).astype(np.uint64).T
     key = (x << np.uint64(32) | y) * np.uint64(0x9E3779B97F4A7C15)
     return (key ^ key >> np.uint64(31) ^ z) * np.uint64(0xBF58476D1CE4E5B9)
+
+
+def _remove_normal(surface, field):
+    """ベクトル量から、面に垂直な成分を除く。"""
+    polys, xyz = surface.GetPolys(), vtk_to_numpy(surface.GetPoints().GetData()).astype(np.float64)
+    offsets, conn = (vtk_to_numpy(a).astype(np.int64) for a in (polys.GetOffsetsArray(), polys.GetConnectivityArray()))
+    following = np.arange(len(conn)) + 1
+    following[offsets[1:] - 1] = offsets[:-1]
+    origin = np.repeat(xyz[conn[offsets[:-1]]], np.diff(offsets), axis=0)
+    normal = np.add.reduceat(np.cross(xyz[conn] - origin, xyz[conn[following]] - origin), offsets[:-1], axis=0)
+    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-300)[:, None]
+    values = vtk_to_numpy(surface.GetCellData().GetArray(field)).astype(np.float64)
+    out = numpy_to_vtk(values - (values * normal).sum(axis=1)[:, None] * normal, deep=True)
+    out.SetName(field)
+    surface.GetCellData().AddArray(out)
 
 
 def _select(reader, folder, time) -> float:

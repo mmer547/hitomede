@@ -5,7 +5,6 @@ import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.vtkFiltersCore import vtkCutter, vtkPointDataToCellData
-from vtkmodules.vtkFiltersVerdict import vtkCellSizeFilter
 
 from .data import face_areas, faces, inside
 
@@ -95,14 +94,85 @@ class Raw:
         return None
 
 
+# セルの種類ごとの面 (節点の順番は、すべて外向きか、すべて内向き)
+CELL_FACES = {
+    10: ((0, 1, 3), (1, 2, 3), (2, 0, 3), (0, 2, 1)),
+    11: ((0, 4, 6, 2), (1, 3, 7, 5), (0, 1, 5, 4), (2, 6, 7, 3), (0, 2, 3, 1), (4, 5, 7, 6)),
+    12: ((0, 4, 7, 3), (1, 2, 6, 5), (0, 1, 5, 4), (3, 7, 6, 2), (0, 3, 2, 1), (4, 5, 6, 7)),
+    13: ((0, 1, 2), (3, 5, 4), (0, 3, 4, 1), (1, 4, 5, 2), (2, 5, 3, 0)),
+    14: ((0, 3, 2, 1), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
+}
+POLYHEDRON = 42
+
+
 def _volumes(grid) -> np.ndarray:
-    size = vtkCellSizeFilter()
-    size.SetInputData(grid)
-    size.ComputeVertexCountOff()
-    size.ComputeLengthOff()
-    size.ComputeAreaOff()
-    size.Update()
-    return np.abs(vtk_to_numpy(size.GetOutput().GetCellData().GetArray("Volume")).astype(np.float64))
+    """セルの体積。OpenFOAMと同じく、面とセルの中心で作る角錐の和とする。
+
+    vtkCellSizeFilter は、面が平らでないセルや多面体で値がずれるので使わない。
+    """
+    xyz = vtk_to_numpy(grid.GetPoints().GetData()).astype(np.float64)
+    cells = grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype(np.int64)
+    conn = vtk_to_numpy(cells.GetConnectivityArray()).astype(np.int64)
+    types = vtk_to_numpy(grid.GetCellTypes())
+    volume = np.zeros(len(types))
+    for kind in np.unique(types):
+        at = np.flatnonzero(types == kind)
+        if kind in CELL_FACES:
+            for part in np.array_split(at, len(at) // 500_000 + 1):  # メモリを使いすぎないよう分けて計算する
+                owner, sizes, points = [], [], []
+                for face in CELL_FACES[kind]:
+                    owner.append(np.arange(len(part)))
+                    sizes.append(np.full(len(part), len(face)))
+                    points.append(conn[offsets[part][:, None] + np.array(face)].ravel())
+                volume[part] = _pyramids(xyz, np.concatenate(owner), np.concatenate(sizes), np.concatenate(points), len(part))
+        elif kind == POLYHEDRON:
+            faces_of, faces_at = grid.GetPolyhedronFaces(), grid.GetPolyhedronFaceLocations()
+            start = vtk_to_numpy(faces_at.GetOffsetsArray()).astype(np.int64)
+            ids = vtk_to_numpy(faces_at.GetConnectivityArray()).astype(np.int64)
+            face_start = vtk_to_numpy(faces_of.GetOffsetsArray()).astype(np.int64)
+            face_points = vtk_to_numpy(faces_of.GetConnectivityArray()).astype(np.int64)
+            for part in np.array_split(at, len(at) // 200_000 + 1):
+                count = start[part + 1] - start[part]
+                used = ids[_ranges(start[part], count)]
+                sizes = face_start[used + 1] - face_start[used]
+                volume[part] = _pyramids(xyz, np.repeat(np.arange(len(part)), count), sizes,
+                                         face_points[_ranges(face_start[used], sizes)], len(part))
+        else:
+            raise ValueError(f"体積を計算できない種類のセルがあります (VTKの種類 {kind})")
+    return volume
+
+
+def _ranges(start, count) -> np.ndarray:
+    """start から count 個ずつの連番を、つないだもの。"""
+    skipped = np.cumsum(count) - count
+    return np.repeat(start - skipped, count) + np.arange(count.sum())
+
+
+def _pyramids(xyz, owner, sizes, points, cells) -> np.ndarray:
+    first = np.cumsum(sizes) - sizes
+    face = np.repeat(np.arange(len(sizes)), sizes)
+    p = xyz[points]
+    following = np.arange(len(points)) + 1
+    following[first + sizes - 1] = first
+    middle = np.add.reduceat(p, first, axis=0) / sizes[:, None]
+    # 面を、平均の点を頂点とする三角形に分け、面積ベクトルと図心を求める
+    normal = np.cross(p[following] - p, middle[face] - p) / 2
+    area = np.linalg.norm(normal, axis=1)
+    centroid = (p + p[following] + middle[face]) / 3
+    vector = np.add.reduceat(normal, first, axis=0)
+    total = np.add.reduceat(area, first)
+    center = np.add.reduceat(centroid * area[:, None], first, axis=0) / np.where(total > 0, total, 1)[:, None]
+    center = np.where(total[:, None] > 0, center, middle)
+
+    def gather(values):
+        return np.stack([np.bincount(owner, values[:, k], cells) for k in range(3)], axis=1)
+
+    inside_point = gather(center) / np.bincount(owner, minlength=cells)[:, None]
+    pyramid = (vector * (center - inside_point[owner])).sum(axis=1) / 3
+    closed = np.linalg.norm(gather(vector), axis=1) <= 1e-3 * np.bincount(owner, total, cells)
+    # 面の向きがそろっていれば符号付きで足す (へこんだセルでも正しい)。そろっていなければ大きさを足す
+    return np.where(closed, np.abs(np.bincount(owner, pyramid, cells)), np.bincount(owner, np.abs(pyramid), cells))
 
 
 def _area_vectors(surface) -> np.ndarray:

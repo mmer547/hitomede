@@ -346,6 +346,15 @@ class Display(unittest.TestCase):
         s.look("-y")
         self.assertTrue(camera.GetParallelProjection())
 
+    def test_perspective_does_not_fade_when_looking_again(self):
+        s = scene_of(self.frame, slice=True)
+        s.set_perspective(True)
+        angles = []
+        for _ in range(3):
+            s.look("+x")
+            angles.append(s.renderer.GetActiveCamera().GetViewAngle())
+        self.assertEqual(len(set(angles)), 1)
+
     def test_streamlines(self):
         for seed, extra in (("section", {}), ("point", {"seed_point": (.5, 1, 1)}), ("外枠", {})):
             s = scene_of(self.frame, streams=True, seed=seed, position=1.03, **extra)
