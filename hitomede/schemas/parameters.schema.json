@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "ofviewer/1.0/parameters.schema.json",
+  "$id": "hitomede/1.0/parameters.schema.json",
   "title": "parameters",
-  "description": "OF Viewer の run / validate の入力。images と metrics の少なくとも一方が必要。",
+  "description": "Hitomede の run / validate の入力。images と metrics の少なくとも一方が必要。",
   "type": "object",
   "required": ["case"],
   "additionalProperties": false,

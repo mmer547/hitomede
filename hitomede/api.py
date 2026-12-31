@@ -36,8 +36,8 @@ from .foam import DERIVED, find_case
 from .metrics import EmptyRegion, Raw, describe
 from .render import BadImage, check_position, draw, resolve
 
-TOOL = "ofviewer"
-COMMAND = "ofviewer-cli"
+TOOL = "hitomede"
+COMMAND = "hitomede-cli"
 SCHEMAS = Path(__file__).with_name("schemas")
 SCHEMA_NAMES = ("request", "parameters", "report", "manifest", "capabilities", "intake_error", "inspect")
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
@@ -796,7 +796,7 @@ def execute(request, operation: str | None = None, base=None, parent=None, reaso
     except IntakeError as e:
         return intake_error(e, tracking_id)
 
-    run = _Run(request, raw, base, invocation or f"ofviewer.api.execute (operation={request['operation']})", parent, reason, log)
+    run = _Run(request, raw, base, invocation or f"hitomede.api.execute (operation={request['operation']})", parent, reason, log)
     with _vtk_messages() as vtk:
         code, issues = 0, []
         try:

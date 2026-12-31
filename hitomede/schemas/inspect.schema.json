@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "ofviewer/1.0/inspect.schema.json",
+  "$id": "hitomede/1.0/inspect.schema.json",
   "title": "inspect",
-  "description": "ofviewer-cli inspect の結果。OF Viewer 独自の形式で、bounds 以下は --load を付けたときだけ含む。",
+  "description": "hitomede-cli inspect の結果。Hitomede 独自の形式で、bounds 以下は --load を付けたときだけ含む。",
   "type": "object",
   "required": ["schema_version", "kind", "tool", "tool_version", "case", "name", "format", "decomposed", "times", "time",
                "length_unit", "fields", "patches", "size_mb"],
@@ -10,7 +10,7 @@
   "properties": {
     "schema_version": {"const": "1.0"},
     "kind": {"const": "inspect"},
-    "tool": {"const": "ofviewer"},
+    "tool": {"const": "hitomede"},
     "tool_version": {"type": "string"},
     "case": {"type": "string"},
     "name": {"type": "string"},

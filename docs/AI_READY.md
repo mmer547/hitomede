@@ -1,16 +1,16 @@
 # スクリプト・AIエージェントからの利用
 
-`ofviewer-cli` は、計算済みの結果から画像と評価値を作り、JSONで返します。画面は出しません。
-開発環境では `ofviewer-cli.bat`、配布版では `OFViewer.exe` と同じフォルダの `ofviewer-cli.exe` を使います。
+`hitomede-cli` は、計算済みの結果から画像と評価値を作り、JSONで返します。画面は出しません。
+開発環境では `hitomede-cli.bat`、配布版では `Hitomede.exe` と同じフォルダの `hitomede-cli.exe` を使います。
 
 ## 手順
 
 ```powershell
-ofviewer-cli capabilities                    # できることと制限
-ofviewer-cli schema parameters               # 指定できる項目、単位、範囲、既定値
-ofviewer-cli inspect D:\cases\duct --load    # 時刻、量、単位、境界面、寸法
-ofviewer-cli validate request.json           # メッシュを読む前の検査
-ofviewer-cli run request.json                # 画像と評価値を作る
+hitomede-cli capabilities                    # できることと制限
+hitomede-cli schema parameters               # 指定できる項目、単位、範囲、既定値
+hitomede-cli inspect D:\cases\duct --load    # 時刻、量、単位、境界面、寸法
+hitomede-cli validate request.json           # メッシュを読む前の検査
+hitomede-cli run request.json                # 画像と評価値を作る
 ```
 
 標準出力はUTF-8のJSON 1件だけです。経過は標準エラーに出ます。`--json` は付けても付けなくても同じです。
@@ -22,7 +22,7 @@ ofviewer-cli run request.json                # 画像と評価値を作る
 
 ```json
 {
-  "schema_version": "1.0", "tool": "ofviewer", "operation": "run",
+  "schema_version": "1.0", "tool": "hitomede", "operation": "run",
   "case_id": "duct-a", "run_id": "r001", "output_dir": "runs/r001",
   "parameters": {
     "case": "D:/cases/duct",
@@ -44,9 +44,9 @@ ofviewer-cli run request.json                # 画像と評価値を作る
 - `validate` と `run` では、`operation`、`run_id`、`output_dir` を変えます。
 - 条件を変えて実行するときは、新しい `case_id` にし、`--parent runs/r001 --reason "理由"` を付けると、違いが記録されます。
 
-Pythonからは `ofviewer.api` の `capabilities` / `schema` / `inspect` / `execute` を使います。CLIと同じ処理です。
+Pythonからは `hitomede.api` の `capabilities` / `schema` / `inspect` / `execute` を使います。CLIと同じ処理です。
 
-## 画面 (OF Viewer) との受け渡し
+## 画面 (Hitomede) との受け渡し
 
 - 画面の設定欄の最後にある「条件を保存」で、いまの表示を要求のファイルに保存できます。再実行するコマンドも同時にコピーします。
 - 保存したファイル、`run` に使った要求、実行結果のフォルダのどれかを画面にドロップすると、同じ表示に戻ります。
@@ -130,6 +130,6 @@ Level 2 (標準) を目標にしています。
 | check 操作 | 除外 (共通の request スキーマは許すが、拒否する)。保存済みの結果を読むこと自体が run の役割のため |
 | ジョブ管理、MCP、REST API、解析の実行 | 除外。結果を見るためのツールのため |
 
-`ofviewer/schemas` の共通スキーマ8点は `LICENSE.schemas.txt` のMITライセンスです。
-`parameters.schema.json` と `inspect.schema.json` は OF Viewer 独自のもので、このライセンスの対象ではありません。
+`hitomede/schemas` の共通スキーマ8点は `LICENSE.schemas.txt` のMITライセンスです。
+`parameters.schema.json` と `inspect.schema.json` は Hitomede 独自のもので、このライセンスの対象ではありません。
 共通スキーマの取得元: authoring-guidelines の 3355c4c7f56427b59808375c16303b0704ebe767

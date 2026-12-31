@@ -1,10 +1,10 @@
-"""OF Viewer 起動用。  使い方: python main.py [結果ファイルまたはフォルダ]"""
+"""Hitomede 起動用。  使い方: python main.py [結果ファイルまたはフォルダ]"""
 import sys
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
-from ofviewer.window import Window
+from hitomede.window import Window
 
 
 def main():

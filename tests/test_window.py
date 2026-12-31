@@ -12,8 +12,8 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox  # noqa: E402
 
-from ofviewer import api, handover  # noqa: E402
-from ofviewer.window import Window  # noqa: E402
+from hitomede import api, handover  # noqa: E402
+from hitomede.window import Window  # noqa: E402
 from sample import make_grid, write, write_foam  # noqa: E402
 from test_api import DROP, pixels  # noqa: E402
 
@@ -100,7 +100,7 @@ class RoundTrip(unittest.TestCase):
     def test_agent_run_opens_with_changes_and_keeps_metrics(self):
         def request(n, time):
             image = {"field": "p", "show": ["slice"]}
-            return {"schema_version": "1.0", "tool": "ofviewer", "case_id": f"c{n}", "run_id": f"r{n}", "operation": "run",
+            return {"schema_version": "1.0", "tool": "hitomede", "case_id": f"c{n}", "run_id": f"r{n}", "operation": "run",
                     "output_dir": f"runs/r{n}", "parameters": {"case": "case", "time": time, "metrics": [DROP],
                                                                "images": [{**image, "name": "a"}, {**image, "name": "b", "show": ["cut"]}]}}
         self.assertEqual(api.execute(request(1, 1), base=self.dir)["exit_code"], 0)
@@ -134,7 +134,7 @@ class RoundTrip(unittest.TestCase):
         w.open_path(self.dir / "case")
         handover.save(w, self.dir / "case" / "b.json")  # ケースの中に保存しても、結果はケースの外に出す
         self.assertEqual(api.execute(self.dir / "case" / "b.json")["exit_code"], 0)
-        self.assertTrue((self.dir / "ofviewer_runs").is_dir())
+        self.assertTrue((self.dir / "hitomede_runs").is_dir())
 
     def test_bad_conditions_give_message_and_keep_view(self):
         w = self.window()

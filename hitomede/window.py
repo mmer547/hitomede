@@ -31,7 +31,7 @@ from .defaults import DENSITY_DIVIDED, LABELS  # noqa: E402
 from .render import BadImage, resolve  # noqa: E402
 from .scene import ABOVE, DIVERGING, PALETTES, VIRIDIS, Scene  # noqa: E402
 
-APP_NAME = "OF Viewer"
+APP_NAME = "Hitomede"
 NARROW = 900  # これより狭い窓では設定を畳む
 
 
@@ -86,7 +86,12 @@ class Window(QMainWindow):
         self.resize(1360, 840)
         self.setMinimumSize(720, 520)
         self.setAcceptDrops(True)
-        self.settings = QSettings("ofviewer", "ofviewer")
+        self.settings = QSettings("hitomede", "hitomede")
+        if not self.settings.contains("folder"):  # 以前の名前 (OF Viewer) で使っていた設定を引き継ぐ
+            old = QSettings("ofviewer", "ofviewer")
+            for key in ("folder", "palette", "outline", "perspective", "theme"):
+                if old.contains(key):
+                    self.settings.setValue(key, old.value(key))
         self.scene = Scene()
         self.view = self.scene.view
         self.loader: Loader | None = None

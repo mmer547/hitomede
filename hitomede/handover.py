@@ -70,7 +70,7 @@ def save(window, path) -> str:
     stamp = f"{now:%Y%m%d-%H%M%S}"
     out = f"runs/{stamp}"
     if case := api.enclosing_case(path.parent):  # ケースの中には結果を書き込まない
-        out = str(case.parent / "ofviewer_runs" / stamp)
+        out = str(case.parent / "hitomede_runs" / stamp)
     parameters = {"case": str(window.source), "time": window.loader.case.steps[window.step].time,
                   "images": [image_of(window, window.image_name)]}
     if units := given_units(window):

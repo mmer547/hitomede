@@ -16,10 +16,10 @@ from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 from vtkmodules.vtkRenderingCore import vtkRenderWindow, vtkWindowToImageFilter
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
-from ofviewer import data  # noqa: E402
-from ofviewer import theme  # noqa: E402
-from ofviewer.foam import unit_of  # noqa: E402
-from ofviewer.scene import ABOVE, NEAR_WALL, PALETTES, Scene, View, fill_lut, make_lut  # noqa: E402
+from hitomede import data  # noqa: E402
+from hitomede import theme  # noqa: E402
+from hitomede.foam import unit_of  # noqa: E402
+from hitomede.scene import ABOVE, NEAR_WALL, PALETTES, Scene, View, fill_lut, make_lut  # noqa: E402
 from sample import make_grid, make_pipe, write, write_foam  # noqa: E402
 
 

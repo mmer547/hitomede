@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
-from ofviewer.window import Window
+from hitomede.window import Window
 
 app = QApplication(sys.argv)
 w = Window(); w.settings.setValue = lambda *_: None

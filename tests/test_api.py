@@ -16,9 +16,9 @@ from vtkmodules.vtkIOImage import vtkPNGReader
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
-from ofviewer import api  # noqa: E402
-from ofviewer.data import discover, outer_surface, raw_step  # noqa: E402
-from ofviewer.metrics import Raw, _volumes  # noqa: E402
+from hitomede import api  # noqa: E402
+from hitomede.data import discover, outer_surface, raw_step  # noqa: E402
+from hitomede.metrics import Raw, _volumes  # noqa: E402
 from sample import make_grid, write, write_foam  # noqa: E402
 
 
@@ -45,7 +45,7 @@ class Base(unittest.TestCase):
     def request(self, operation="run", case_id="c1", **parameters):
         self.count += 1
         parameters.setdefault("case", "case")
-        return {"schema_version": "1.0", "tool": "ofviewer", "case_id": case_id, "run_id": f"r{self.count}",
+        return {"schema_version": "1.0", "tool": "hitomede", "case_id": case_id, "run_id": f"r{self.count}",
                 "operation": operation, "parameters": parameters, "output_dir": f"runs/r{self.count}"}
 
     def execute(self, request, **options):
@@ -397,7 +397,7 @@ class CommandLine(Base):
         self.assertEqual(sorted(code for _, code in done[2:]), [0, 1])  # 同じ出力先は、片方だけが使える
 
     def test_no_qt(self):
-        code = "import sys, ofviewer.cli; sys.exit(any(m.startswith('PySide6') for m in sys.modules))"
+        code = "import sys, hitomede.cli; sys.exit(any(m.startswith('PySide6') for m in sys.modules))"
         self.assertEqual(subprocess.run([sys.executable, "-c", code], cwd=ROOT).returncode, 0)
 
 

@@ -1,11 +1,11 @@
-# OF Viewer
+# Hitomede (ひと目で)
 
-OpenFOAMの結果を見るための、設計者向けビューワーです。ケースを直接開けるので、VTKへの変換は要りません。
+OpenFOAMの結果をひと目で見るための、設計者向けのシンプルなビューワーです。ケースを直接開けるので、VTKへの変換は要りません。
 できることは **スライス・カット・流線・ベクトル・SurfaceLIC** だけです。
 
 ## 使い方
 
-1. `OFViewer.exe` (開発環境では `start_viewer.bat`) を起動する
+1. `Hitomede.exe` (開発環境では `start_hitomede.bat`) を起動する
 2. OpenFOAMのケースフォルダを画面にドロップする (`foamToVTK` で変換した `VTK` フォルダや `.vtu` でも可)
 3. 「断面の位置」を決めて、見たい表示のボタンを押す (組み合わせ可)
 
@@ -52,7 +52,7 @@ OpenFOAMの結果を見るための、設計者向けビューワーです。ケ
 
 ## スクリプト・AIからの利用
 
-`ofviewer-cli` で、画面を出さずに画像と評価値 (面平均、流量、最大値など) を作れます。使い方は [docs/AI_READY.md](docs/AI_READY.md) を見てください。
+`hitomede-cli` で、画面を出さずに画像と評価値 (面平均、流量、最大値など) を作れます。使い方は [docs/AI_READY.md](docs/AI_READY.md) を見てください。
 
 ## 開発
 
@@ -63,6 +63,6 @@ uv pip install --system-certs --python .venv\Scripts\python.exe -r requirements.
 .\build.ps1                                            # 配布用exe
 ```
 
-`ofviewer/data.py` 読み込み / `ofviewer/foam.py` OpenFOAMのケースの読み込み / `ofviewer/scene.py` 3D表示 / `ofviewer/window.py` 画面 / `ofviewer/theme.py` 画面の色
+`hitomede/data.py` 読み込み / `hitomede/foam.py` OpenFOAMのケースの読み込み / `hitomede/scene.py` 3D表示 / `hitomede/window.py` 画面 / `hitomede/theme.py` 画面の色
 
-`ofviewer/defaults.py` 初期設定と単位 / `ofviewer/colors.py` 色の定義 / `ofviewer/api.py` 要求の検査と実行 / `ofviewer/cli.py` コマンドライン / `ofviewer/render.py` 画面なしの画像 / `ofviewer/metrics.py` 評価値 / `ofviewer/handover.py` 画面とCLIの受け渡し
+`hitomede/defaults.py` 初期設定と単位 / `hitomede/colors.py` 色の定義 / `hitomede/api.py` 要求の検査と実行 / `hitomede/cli.py` コマンドライン / `hitomede/render.py` 画面なしの画像 / `hitomede/metrics.py` 評価値 / `hitomede/handover.py` 画面とCLIの受け渡し
