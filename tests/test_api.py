@@ -331,8 +331,9 @@ class Images(Base):
         self.assertEqual(report["warnings"], [])
         for i, a in enumerate(images):
             self.assertEqual(a.shape[:2], (300, 400))
-            for b in images[:i]:
-                self.assertGreater((np.abs(a - b).max(axis=2) > 8).sum(), 100)
+            for j, b in enumerate(images[:i]):
+                with self.subTest(first=shows[j], second=shows[i]):
+                    self.assertGreater((np.abs(a - b).max(axis=2) > 8).sum(), 100)
 
     def test_resolved_input_reproduces_image(self):
         report, (first,) = self.draw({"show": ["slice", "vectors", "streams"]})
